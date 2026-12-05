@@ -25,10 +25,7 @@ steps:
   - name: Download iOS SDK
     run: |
       git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
-
       cd /tmp/sdks
-
-      echo "Searching for iOS SDK..."
 
       SDK=$(git ls-tree --name-only HEAD | grep '^iPhoneOS.*\.sdk$' | sort -Vr | head -1)
 
@@ -38,7 +35,6 @@ steps:
       fi
 
       echo "Selected SDK: $SDK"
-
       git sparse-checkout set "$SDK"
 
       mkdir -p "$HOME/theos/sdks"
