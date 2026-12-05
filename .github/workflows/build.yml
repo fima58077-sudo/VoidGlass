@@ -1,39 +1,70 @@
 name: Build rootless deb
 
 on:
-  push:
-  workflow_dispatch:
+push:
+workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
+build:
+runs-on: macos-15
 
-      - name: Install tools
-        run: |
-          brew install ldid make dpkg
-          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+steps:
+  - name: Checkout
+    uses: actions/checkout@v4
 
-      - name: Install Theos
-        run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+  - name: Install tools
+    run: |
+      brew install ldid make dpkg
+      echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
 
-      - name: Install iOS SDK (with PrivateFrameworks)
-        run: |
-          git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
-          cd /tmp/sdks
-          SDK=$(git ls-tree --name-only HEAD | grep '^iPhoneOS' | sort -V | tail -1)
-          echo "Using $SDK"
-          git sparse-checkout set "$SDK"
-          mkdir -p "$HOME/theos/sdks"
-          cp -R "$SDK" "$HOME/theos/sdks/"
+  - name: Install Theos
+    run: |
+      git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+      echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
-      - name: Build
-        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+  - name: Install iOS SDK
+    run: |
+      git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: VoidGlass-rootless
-          path: packages/*.deb
+      cd /tmp/sdks
+
+      echo "Searching for SDK with Preferences.framework..."
+
+      SDK=""
+
+      for candidate in $(git ls-tree --name-only HEAD | grep '^iPhoneOS.*\.sdk$' | sort -Vr); do
+        if git ls-tree -r --name-only HEAD "$candidate" | grep -qE '/Preferences\.framework/(Preferences|Preferences\.tbd)$'; then
+          SDK="$candidate"
+          break
+        fi
+      done
+
+      if [ -z "$SDK" ]; then
+        echo "ERROR: Preferences.framework not found in available SDKs"
+        exit 1
+      fi
+
+      echo "Selected SDK: $SDK"
+
+      git sparse-checkout set "$SDK"
+
+      mkdir -p "$HOME/theos/sdks"
+      cp -R "$SDK" "$HOME/theos/sdks/"
+
+      echo "SDK installed successfully"
+
+  - name: Verify SDK
+    run: |
+      find "$THEOS/sdks" -path '*Preferences.framework*' -print
+
+  - name: Build
+    run: |
+      make clean
+      make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+
+  - name: Upload DEB
+    uses: actions/upload-artifact@v4
+    with:
+      name: VoidGlass-rootless
+      path: packages/*.deb
+      if-no-files-found: error
