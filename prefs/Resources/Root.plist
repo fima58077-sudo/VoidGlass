@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>title</key><string>VoidGlass</string>
+	<key>items</key>
+	<array>
+	<dict>
+		<key>cell</key><string>PSGroupCell</string>
+		<key>label</key><string>Иконки</string>
+		<key>footerText</key><string>Тонировка красит все иконки в один цвет. Оттенок и яркость применяются после респринга.</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSSwitchCell</string>
+		<key>label</key><string>Тонированные иконки</string>
+		<key>key</key><string>tintEnabled</string>
+		<key>default</key><true/>
+		<key>defaults</key><string>com.yourname.voidglass</string>
+		<key>PostNotification</key><string>com.yourname.voidglass/prefschanged</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSSliderCell</string>
+		<key>label</key><string>Оттенок</string>
+		<key>min</key><real>0</real>
+		<key>max</key><real>1</real>
+		<key>showValue</key><true/>
+		<key>key</key><string>hue</string>
+		<key>default</key><real>0.6</real>
+		<key>defaults</key><string>com.yourname.voidglass</string>
+		<key>PostNotification</key><string>com.yourname.voidglass/prefschanged</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSSliderCell</string>
+		<key>label</key><string>Яркость</string>
+		<key>min</key><real>0.2</real>
+		<key>max</key><real>1</real>
+		<key>showValue</key><true/>
+		<key>key</key><string>brightness</string>
+		<key>default</key><real>0.65</real>
+		<key>defaults</key><string>com.yourname.voidglass</string>
+		<key>PostNotification</key><string>com.yourname.voidglass/prefschanged</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSGroupCell</string>
+		<key>label</key><string>Домашний экран</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSSwitchCell</string>
+		<key>label</key><string>Скрыть подписи иконок</string>
+		<key>key</key><string>hideLabels</string>
+		<key>default</key><true/>
+		<key>defaults</key><string>com.yourname.voidglass</string>
+		<key>PostNotification</key><string>com.yourname.voidglass/prefschanged</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSSwitchCell</string>
+		<key>label</key><string>Стеклянный док</string>
+		<key>key</key><string>glassDock</string>
+		<key>default</key><true/>
+		<key>defaults</key><string>com.yourname.voidglass</string>
+		<key>PostNotification</key><string>com.yourname.voidglass/prefschanged</string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSGroupCell</string>
+		<key>label</key><string></string>
+	</dict>
+	<dict>
+		<key>cell</key><string>PSButtonCell</string>
+		<key>label</key><string>Применить (респринг)</string>
+		<key>action</key><string>respring</string>
+	</dict>
+	</array>
+</dict>
+</plist>
