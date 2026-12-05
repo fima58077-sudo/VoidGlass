@@ -1,6 +1,9 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+@interface SBIconView : UIView
+@end
+
 #define PREFS_ID   @"com.yourname.voidglass"
 #define PREFS_NOTE "com.yourname.voidglass/prefschanged"
 
