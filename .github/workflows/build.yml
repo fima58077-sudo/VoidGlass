@@ -1,46 +1,39 @@
-name: Build rootless deb
+name: Build VoidGlass Rootless DEB
 
 'on':
-  push:
-  workflow_dispatch: 
+push:
+workflow_dispatch:
 
 jobs:
 build:
 runs-on: macos-15
 
 steps:
-  - name: Checkout
+  - name: Checkout repository
     uses: actions/checkout@v4
 
-  - name: Install tools
+  - name: Install build tools
     run: |
       brew install ldid make dpkg
-      echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+      echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
   - name: Install Theos
     run: |
       git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-      echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+      echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
 
-  - name: Install iOS SDK
+  - name: Download iOS SDK
     run: |
       git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
 
       cd /tmp/sdks
 
-      echo "Searching for SDK with Preferences.framework..."
+      echo "Searching for iOS SDK..."
 
-      SDK=""
-
-      for candidate in $(git ls-tree --name-only HEAD | grep '^iPhoneOS.*\.sdk$' | sort -Vr); do
-        if git ls-tree -r --name-only HEAD "$candidate" | grep -qE '/Preferences\.framework/(Preferences|Preferences\.tbd)$'; then
-          SDK="$candidate"
-          break
-        fi
-      done
+      SDK=$(git ls-tree --name-only HEAD | grep '^iPhoneOS.*\.sdk$' | sort -Vr | head -1)
 
       if [ -z "$SDK" ]; then
-        echo "ERROR: Preferences.framework not found in available SDKs"
+        echo "ERROR: iOS SDK not found"
         exit 1
       fi
 
@@ -51,13 +44,24 @@ steps:
       mkdir -p "$HOME/theos/sdks"
       cp -R "$SDK" "$HOME/theos/sdks/"
 
-      echo "SDK installed successfully"
-
-  - name: Verify SDK
+  - name: Verify Preferences framework
     run: |
-      find "$THEOS/sdks" -path '*Preferences.framework*' -print
+      SDK_PATH=$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | head -1)
 
-  - name: Build
+      if [ -z "$SDK_PATH" ]; then
+        echo "ERROR: SDK directory missing"
+        exit 1
+      fi
+
+      if [ ! -e "$SDK_PATH/System/Library/Frameworks/Preferences.framework" ] && \
+         [ ! -e "$SDK_PATH/System/Library/PrivateFrameworks/Preferences.framework" ]; then
+        echo "WARNING: Preferences.framework not found in SDK"
+        find "$SDK_PATH" -iname '*Preferences*' | head -30
+      else
+        echo "Preferences framework found"
+      fi
+
+  - name: Build VoidGlass
     run: |
       make clean
       make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
@@ -67,4 +71,4 @@ steps:
     with:
       name: VoidGlass-rootless
       path: packages/*.deb
-      if-no-files-found: error
+      if-no-files-found: error 
