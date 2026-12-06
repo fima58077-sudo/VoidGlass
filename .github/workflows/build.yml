@@ -1,66 +1,39 @@
-name: Build VoidGlass Rootless DEB
+name: Build rootless deb
 
-'on':push:workflow_dispatch:
+on:
+  push:
+  workflow_dispatch:
 
-jobs:build:runs-on: macos-15
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          brew install ldid make dpkg
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
 
-  - name: Install build tools
-    run: |
-      brew install ldid make dpkg
-      echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Install Theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
-  - name: Install Theos
-    run: |
-      git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-      echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+      - name: Install iOS SDK (with PrivateFrameworks)
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
+          cd /tmp/sdks
+          SDK=$(git ls-tree --name-only HEAD | grep '^iPhoneOS' | sort -V | tail -1)
+          echo "Using $SDK"
+          git sparse-checkout set "$SDK"
+          mkdir -p "$HOME/theos/sdks"
+          cp -R "$SDK" "$HOME/theos/sdks/"
 
-  - name: Download iOS SDK
-    run: |
-      git clone --depth=1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/sdks
-      cd /tmp/sdks
+      - name: Build
+        run: make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
 
-      SDK=$(git ls-tree --name-only HEAD | grep '^iPhoneOS.*\.sdk$' | sort -Vr | head -1)
-
-      if [ -z "$SDK" ]; then
-        echo "ERROR: iOS SDK not found"
-        exit 1
-      fi
-
-      echo "Selected SDK: $SDK"
-      git sparse-checkout set "$SDK"
-
-      mkdir -p "$HOME/theos/sdks"
-      cp -R "$SDK" "$HOME/theos/sdks/"
-
-  - name: Verify Preferences framework
-    run: |
-      SDK_PATH=$(find "$THEOS/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' | head -1)
-
-      if [ -z "$SDK_PATH" ]; then
-        echo "ERROR: SDK directory missing"
-        exit 1
-      fi
-
-      if [ ! -e "$SDK_PATH/System/Library/Frameworks/Preferences.framework" ] && \
-         [ ! -e "$SDK_PATH/System/Library/PrivateFrameworks/Preferences.framework" ]; then
-        echo "WARNING: Preferences.framework not found in SDK"
-        find "$SDK_PATH" -iname '*Preferences*' | head -30
-      else
-        echo "Preferences framework found"
-      fi
-
-  - name: Build VoidGlass
-    run: |
-      make clean
-      make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-
-  - name: Upload DEB
-    uses: actions/upload-artifact@v4
-    with:
-      name: VoidGlass-rootless
-      path: packages/*.deb
-      if-no-files-found: error 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoidGlass-rootless
+          path: packages/*.deb
