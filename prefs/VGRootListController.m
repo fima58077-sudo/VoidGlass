@@ -1,5 +1,6 @@
 #import <Preferences/PSListController.h>
 #import <UIKit/UIKit.h>
+#import <PhotosUI/PhotosUI.h>
 #import <spawn.h>
 #import <rootless.h>
 
@@ -35,6 +36,18 @@ static UIImage *VGThumb(void) {
     }];
 }
 
+static NSDictionary *VGDefaults(void) {
+    return @{
+        @"iconStyle": @3, @"iconSize": @1, @"blurLevel": @0,
+        @"hideLabels": @YES, @"glassDock": @YES, @"editPanel": @YES,
+        @"glintEnabled": @YES, @"folderGlass": @YES,
+        @"ccGlass": @YES, @"volumeGlass": @YES,
+        @"lockGlass": @YES, @"lockClock": @YES, @"lockFont": @NO, @"lockWeight": @0.3,
+        @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
+        @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6
+    };
+}
+
 @interface VGGradientView : UIView
 @end
 @implementation VGGradientView
@@ -61,12 +74,7 @@ static UIImage *VGThumb(void) {
     self.view.backgroundColor = VGHex(0x121214);
 
     self.defs = [[NSUserDefaults alloc] initWithSuiteName:PREFS_ID];
-    [self.defs registerDefaults:@{
-        @"tintEnabled": @YES, @"hideLabels": @YES, @"glassDock": @YES,
-        @"editPanel": @YES, @"glintEnabled": @YES, @"folderGlass": @YES,
-        @"ccGlass": @YES, @"lockGlass": @YES, @"lockClock": @YES,
-        @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7
-    }];
+    [self.defs registerDefaults:VGDefaults()];
 
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -221,6 +229,54 @@ static UIImage *VGThumb(void) {
     return row;
 }
 
+- (UIView *)segmentRowSymbol:(NSString *)sym color:(UIColor *)color title:(NSString *)title
+                      items:(NSArray<NSString *> *)items key:(NSString *)key {
+    UIView *head = [self rowWithSymbol:sym color:color size:40 title:title sub:nil accessory:nil];
+    UISegmentedControl *sc = [[UISegmentedControl alloc] initWithItems:items];
+    sc.selectedSegmentIndex = [self.defs integerForKey:key];
+    sc.accessibilityIdentifier = key;
+    sc.backgroundColor = VGHex(0x2E2F36);
+    sc.selectedSegmentTintColor = VGHex(0x5A5B66);
+    NSDictionary *a = @{ NSForegroundColorAttributeName: [UIColor whiteColor],
+                         NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] };
+    [sc setTitleTextAttributes:a forState:UIControlStateNormal];
+    [sc setTitleTextAttributes:a forState:UIControlStateSelected];
+    [sc addTarget:self action:@selector(segChanged:) forControlEvents:UIControlEventValueChanged];
+    [sc.heightAnchor constraintEqualToConstant:36].active = YES;
+    UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[head, sc]];
+    col.axis = UILayoutConstraintAxisVertical;
+    col.spacing = 12;
+    return col;
+}
+
+- (UIView *)linkRowSymbol:(NSString *)sym color:(UIColor *)color title:(NSString *)title
+                      sub:(NSString *)sub url:(NSString *)url {
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+    UIImageView *chev = [[UIImageView alloc] initWithImage:
+        [UIImage systemImageNamed:@"arrow.up.right" withConfiguration:cfg]];
+    chev.tintColor = [UIColor whiteColor];
+    UIView *row = [self rowWithSymbol:sym color:color size:40 title:title sub:sub accessory:chev];
+    row.accessibilityIdentifier = [@"url:" stringByAppendingString:url];
+    [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                      action:@selector(navTapped:)]];
+    return row;
+}
+
+- (UIView *)actionRowSymbol:(NSString *)sym color:(UIColor *)color title:(NSString *)title
+                        sub:(NSString *)sub action:(SEL)action {
+    UIView *row = [self rowWithSymbol:sym color:color size:40 title:title sub:sub accessory:nil];
+    [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
+    return row;
+}
+
+- (void)toast:(NSString *)msg {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:msg message:nil
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 - (UIView *)sliderRowSymbol:(NSString *)sym color:(UIColor *)color title:(NSString *)title
                         key:(NSString *)key min:(float)mn max:(float)mx {
     UIView *head = [self rowWithSymbol:sym color:color size:40 title:title sub:nil accessory:nil];
@@ -298,8 +354,19 @@ static UIImage *VGThumb(void) {
     [self notifyTweak];
 }
 
+- (void)segChanged:(UISegmentedControl *)sc {
+    [self.defs setInteger:sc.selectedSegmentIndex forKey:sc.accessibilityIdentifier];
+    [self notifyTweak];
+}
+
 - (void)navTapped:(UITapGestureRecognizer *)g {
-    Class c = NSClassFromString(g.view.accessibilityIdentifier);
+    NSString *ident = g.view.accessibilityIdentifier;
+    if ([ident hasPrefix:@"url:"]) {
+        NSURL *u = [NSURL URLWithString:[ident substringFromIndex:4]];
+        if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+        return;
+    }
+    Class c = NSClassFromString(ident);
     if (!c) return;
     UIViewController *vc = [[c alloc] init];
     [self.navigationController pushViewController:vc animated:YES];
@@ -335,14 +402,24 @@ static UIImage *VGThumb(void) {
 @implementation VGIconsPage
 - (NSString *)pageTitle { return @"Иконки"; }
 - (void)buildContent:(UIStackView *)stack {
-    UIView *a = [self switchRowSymbol:@"paintpalette.fill" color:VGHex(0x7B61FF)
-                                title:@"Тонированные иконки" sub:nil key:@"tintEnabled"];
-    UIView *b = [self sliderRowSymbol:@"eyedropper" color:VGHex(0x4A7DFF)
+    UIView *st = [self segmentRowSymbol:@"paintpalette.fill" color:VGHex(0x7B61FF)
+                                  title:@"Стиль иконок"
+                                  items:@[@"Красочный", @"Тёмный", @"Прозрачный", @"Тонированный"]
+                                    key:@"iconStyle"];
+    [stack addArrangedSubview:[self cardWithRows:@[st]]];
+
+    UIView *h = [self sliderRowSymbol:@"eyedropper" color:VGHex(0x4A7DFF)
                                 title:@"Оттенок" key:@"hue" min:0 max:1];
-    UIView *c = [self sliderRowSymbol:@"sun.max.fill" color:VGHex(0x4A7DFF)
-                                title:@"Яркость" key:@"brightness" min:0.2 max:1];
-    [stack addArrangedSubview:[self cardWithRows:@[a, b, c]]];
-    [stack addArrangedSubview:[self hintLabel:@"Оттенок также красит часы на экране блокировки."]];
+    UIView *br = [self sliderRowSymbol:@"sun.max.fill" color:VGHex(0x4A7DFF)
+                                 title:@"Яркость" key:@"brightness" min:0.2 max:1];
+    [stack addArrangedSubview:[self cardWithRows:@[h, br]]];
+    [stack addArrangedSubview:[self hintLabel:@"Оттенок и яркость работают в стиле «Тонированный» и красят часы на экране блокировки. Изменения применяются сразу."]];
+
+    UIView *sz = [self segmentRowSymbol:@"arrow.up.left.and.arrow.down.right" color:VGHex(0x2DA57A)
+                                  title:@"Размер иконок"
+                                  items:@[@"Маленький", @"Средний", @"Большой", @"Огромный"]
+                                    key:@"iconSize"];
+    [stack addArrangedSubview:[self cardWithRows:@[sz]]];
 }
 @end
 
@@ -365,6 +442,11 @@ static UIImage *VGThumb(void) {
 @implementation VGAppearancePage
 - (NSString *)pageTitle { return @"Внешний вид"; }
 - (void)buildContent:(UIStackView *)stack {
+    UIView *bl = [self segmentRowSymbol:@"drop.fill" color:VGHex(0x4A7DFF)
+                                  title:@"Размытие"
+                                  items:@[@"Лёгкое", @"Среднее", @"Сильное", @"Макс."]
+                                    key:@"blurLevel"];
+    [stack addArrangedSubview:[self cardWithRows:@[bl]]];
     UIView *a = [self switchRowSymbol:@"square.grid.2x2.fill" color:VGHex(0x4A7DFF)
                                 title:@"Стеклянный док" sub:nil key:@"glassDock"];
     UIView *b = [self switchRowSymbol:@"folder.fill" color:VGHex(0x4A7DFF)
@@ -385,6 +467,17 @@ static UIImage *VGThumb(void) {
 }
 @end
 
+@interface VGVolumePage : VGPageController
+@end
+@implementation VGVolumePage
+- (NSString *)pageTitle { return @"Панель громкости"; }
+- (void)buildContent:(UIStackView *)stack {
+    UIView *a = [self switchRowSymbol:@"speaker.wave.2.fill" color:VGHex(0xE5533D)
+                                title:@"Стеклянная панель громкости" sub:nil key:@"volumeGlass"];
+    [stack addArrangedSubview:[self cardWithRows:@[a]]];
+}
+@end
+
 @interface VGLockPage : VGPageController
 @end
 @implementation VGLockPage
@@ -396,6 +489,132 @@ static UIImage *VGThumb(void) {
                                 title:@"Цветные часы"
                                   sub:@"Часы и дата в тон иконкам" key:@"lockClock"];
     [stack addArrangedSubview:[self cardWithRows:@[n, c]]];
+
+    UIView *f = [self switchRowSymbol:@"textformat" color:VGHex(0x4A7DFF)
+                                title:@"Свой шрифт часов" sub:nil key:@"lockFont"];
+    UIView *w = [self sliderRowSymbol:@"bold" color:VGHex(0x4A7DFF)
+                                title:@"Толщина шрифта" key:@"lockWeight" min:-0.6 max:0.62];
+    [stack addArrangedSubview:[self cardWithRows:@[f, w]]];
+}
+@end
+
+static UIImage *VGFit(UIImage *img, CGSize size) {
+    CGFloat k = MAX(size.width / img.size.width, size.height / img.size.height);
+    CGSize d = CGSizeMake(img.size.width * k, img.size.height * k);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [img drawInRect:CGRectMake((size.width - d.width) / 2, (size.height - d.height) / 2, d.width, d.height)];
+    }];
+}
+
+@interface VGBackgroundPage : VGPageController <PHPickerViewControllerDelegate>
+@end
+@implementation VGBackgroundPage
+- (NSString *)pageTitle { return @"Фон"; }
+- (void)buildContent:(UIStackView *)stack {
+    UIView *mode = [self segmentRowSymbol:@"photo.fill" color:VGHex(0x7B61FF)
+                                    title:@"Фон главного экрана"
+                                    items:@[@"Системный", @"Градиент", @"Цвет", @"Фото"] key:@"bgMode"];
+    [stack addArrangedSubview:[self cardWithRows:@[mode]]];
+
+    UIView *pr = [self segmentRowSymbol:@"paintbrush.fill" color:VGHex(0x4A7DFF)
+                                  title:@"Градиент"
+                                  items:@[@"Ночь", @"Неон", @"Лес", @"Закат", @"Океан"] key:@"bgPreset"];
+    UIView *hue = [self sliderRowSymbol:@"eyedropper" color:VGHex(0x4A7DFF)
+                                  title:@"Цвет фона" key:@"bgHue" min:0 max:1];
+    [stack addArrangedSubview:[self cardWithRows:@[pr, hue]]];
+
+    UIView *pick = [self actionRowSymbol:@"photo.on.rectangle" color:VGHex(0x2DA57A)
+                                   title:@"Выбрать фото" sub:@"Своя картинка вместо обоев" action:@selector(pickPhoto)];
+    UIView *clear = [self actionRowSymbol:@"trash.fill" color:VGHex(0xE5533D)
+                                    title:@"Убрать фото" sub:nil action:@selector(clearPhoto)];
+    [stack addArrangedSubview:[self cardWithRows:@[pick, clear]]];
+    [stack addArrangedSubview:[self hintLabel:@"Фон рисуется под иконками главного экрана. Обои экрана блокировки остаются системными: их меняют в Настройках → Обои."]];
+}
+
+- (void)pickPhoto {
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+    cfg.filter = [PHPickerFilter imagesFilter];
+    cfg.selectionLimit = 1;
+    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    p.delegate = self;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *ip = results.firstObject.itemProvider;
+    if (!ip || ![ip canLoadObjectOfClass:[UIImage class]]) return;
+    [ip loadObjectOfClass:[UIImage class] completionHandler:^(id img, NSError *err) {
+        if (![img isKindOfClass:[UIImage class]]) return;
+        NSData *d = UIImageJPEGRepresentation(VGFit(img, CGSizeMake(750, 1334)), 0.6);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.defs setObject:d forKey:@"bgPhoto"];
+            [self.defs setInteger:3 forKey:@"bgMode"];
+            [self notifyTweak];
+            [self toast:@"Фото установлено"];
+        });
+    }];
+}
+
+- (void)clearPhoto {
+    [self.defs removeObjectForKey:@"bgPhoto"];
+    [self.defs setInteger:0 forKey:@"bgMode"];
+    [self notifyTweak];
+    [self toast:@"Фото убрано"];
+}
+@end
+
+@interface VGBackupPage : VGPageController
+@end
+@implementation VGBackupPage
+- (NSString *)pageTitle { return @"Резервная копия"; }
+- (void)buildContent:(UIStackView *)stack {
+    UIView *a = [self actionRowSymbol:@"doc.on.doc.fill" color:VGHex(0x4A7DFF)
+                                title:@"Скопировать настройки"
+                                  sub:@"В буфер обмена" action:@selector(copySettings)];
+    UIView *b = [self actionRowSymbol:@"doc.on.clipboard.fill" color:VGHex(0x2DA57A)
+                                title:@"Вставить настройки"
+                                  sub:@"Из буфера обмена" action:@selector(pasteSettings)];
+    UIView *c = [self actionRowSymbol:@"arrow.counterclockwise" color:VGHex(0xE5533D)
+                                title:@"Сбросить всё"
+                                  sub:@"Вернуть значения по умолчанию" action:@selector(resetSettings)];
+    [stack addArrangedSubview:[self cardWithRows:@[a, b, c]]];
+}
+
+- (void)copySettings {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    for (NSString *k in VGDefaults()) d[k] = [self.defs objectForKey:k] ?: VGDefaults()[k];
+    NSData *j = [NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingSortedKeys error:nil];
+    [UIPasteboard generalPasteboard].string = [[NSString alloc] initWithData:j encoding:NSUTF8StringEncoding];
+    [self toast:@"Настройки скопированы"];
+}
+
+- (void)pasteSettings {
+    NSData *j = [[UIPasteboard generalPasteboard].string dataUsingEncoding:NSUTF8StringEncoding];
+    id obj = j ? [NSJSONSerialization JSONObjectWithData:j options:0 error:nil] : nil;
+    if (![obj isKindOfClass:[NSDictionary class]]) { [self toast:@"В буфере нет настроек"]; return; }
+    for (NSString *k in VGDefaults()) if (obj[k]) [self.defs setObject:obj[k] forKey:k];
+    [self notifyTweak];
+    [self toast:@"Готово. Сделай респринг"];
+}
+
+- (void)resetSettings {
+    for (NSString *k in VGDefaults()) [self.defs removeObjectForKey:k];
+    [self notifyTweak];
+    [self toast:@"Сброшено. Сделай респринг"];
+}
+@end
+
+@interface VGAboutPage : VGPageController
+@end
+@implementation VGAboutPage
+- (NSString *)pageTitle { return @"О твике"; }
+- (void)buildContent:(UIStackView *)stack {
+    UIView *h = [self rowWithSymbol:@"drop.fill" color:VGHex(0x4A7DFF) size:56
+                              title:@"VoidGlass" sub:@"Версия 0.4.0" accessory:nil];
+    [stack addArrangedSubview:[self cardWithRows:@[h]]];
+    [stack addArrangedSubview:[self hintLabel:@"Rootless-твик для iOS 15 (Dopamine). Стиль вдохновлён Void Launcher от AnonLab."]];
 }
 @end
 
@@ -416,14 +635,16 @@ static UIImage *VGThumb(void) {
 
     [stack addArrangedSubview:[self sectionLabel:@"Персонализация"]];
     NSArray *rows = @[
+        [self navRowSymbol:@"photo.fill" color:VGHex(0x7B61FF) title:@"Фон"
+                       sub:@"Градиент, цвет, своё фото" page:[VGBackgroundPage class]],
         [self navRowSymbol:@"house.fill" color:VGHex(0x4A7DFF) title:@"Главный экран"
                        sub:@"Подписи, режим редактирования" page:[VGHomePage class]],
         [self navRowSymbol:@"paintpalette.fill" color:VGHex(0x7B61FF) title:@"Иконки"
-                       sub:@"Тонировка, оттенок, яркость" page:[VGIconsPage class]],
+                       sub:@"Стиль, цвет, размер" page:[VGIconsPage class]],
         [self navRowSymbol:@"sparkles" color:VGHex(0xE0A030) title:@"Блик"
                        sub:@"Жидкое стекло" page:[VGGlintPage class]],
         [self navRowSymbol:@"drop.fill" color:VGHex(0x4A7DFF) title:@"Внешний вид"
-                       sub:@"Док и папки" page:[VGAppearancePage class]],
+                       sub:@"Размытие, док, папки" page:[VGAppearancePage class]],
     ];
     [stack addArrangedSubview:[self cardWithRows:rows]];
 
@@ -431,10 +652,21 @@ static UIImage *VGThumb(void) {
     NSArray *rows2 = @[
         [self navRowSymbol:@"switch.2" color:VGHex(0x1E8E94) title:@"Центр управления"
                        sub:nil page:[VGControlCenterPage class]],
+        [self navRowSymbol:@"speaker.wave.2.fill" color:VGHex(0xE5533D) title:@"Панель громкости"
+                       sub:nil page:[VGVolumePage class]],
         [self navRowSymbol:@"lock.fill" color:VGHex(0x2DA57A) title:@"Экран блокировки"
-                       sub:nil page:[VGLockPage class]],
+                       sub:@"Уведомления, часы" page:[VGLockPage class]],
     ];
     [stack addArrangedSubview:[self cardWithRows:rows2]];
+
+    [stack addArrangedSubview:[self sectionLabel:@"Управление"]];
+    NSArray *rows3 = @[
+        [self navRowSymbol:@"archivebox.fill" color:VGHex(0x4CAF50) title:@"Резервная копия"
+                       sub:@"Копирование и сброс настроек" page:[VGBackupPage class]],
+        [self navRowSymbol:@"info.circle.fill" color:VGHex(0x8E96A3) title:@"О твике"
+                       sub:nil page:[VGAboutPage class]],
+    ];
+    [stack addArrangedSubview:[self cardWithRows:rows3]];
 }
 
 @end

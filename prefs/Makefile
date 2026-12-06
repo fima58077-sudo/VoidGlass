@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = VoidGlassPrefs
 VoidGlassPrefs_FILES = VGRootListController.m
-VoidGlassPrefs_FRAMEWORKS = UIKit
+VoidGlassPrefs_FRAMEWORKS = UIKit PhotosUI
 VoidGlassPrefs_LDFLAGS = -undefined dynamic_lookup
 VoidGlassPrefs_INSTALL_PATH = /Library/PreferenceBundles
 VoidGlassPrefs_CFLAGS = -fobjc-arc
