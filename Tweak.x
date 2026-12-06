@@ -10,44 +10,139 @@
 @end
 @interface SBIconController : UIViewController
 @end
+@interface SBFolderView : UIView
+@end
+@interface SBIconListView : UIView
+@end
+@interface CCUIContentModuleContainerView : UIView
+@end
+@interface PLPlatterView : UIView
+@end
+@interface SBFLockScreenDateView : UIView
+@end
 
 #define PREFS_ID   @"com.yourname.voidglass"
 #define PREFS_NOTE "com.yourname.voidglass/prefschanged"
 
-static const NSInteger kDockTag  = 0x564F4944;
-static const NSInteger kGrayTag  = 0x56475401;
-static const NSInteger kTintTag  = 0x56475402;
+static const NSInteger kDockTag   = 0x564F4944;
+static const NSInteger kGrayTag   = 0x56475401;
+static const NSInteger kTintTag   = 0x56475402;
+static const NSInteger kGlintTag  = 0x56475410;
 
-static BOOL    gTint       = YES;
-static BOOL    gHideLabels = YES;
-static BOOL    gGlassDock  = YES;
-static BOOL    gEditPanel  = YES;
-static CGFloat gHue        = 0.6;
-static CGFloat gBright     = 0.65;
+static BOOL    gTint        = YES;
+static BOOL    gHideLabels  = YES;
+static BOOL    gGlassDock   = YES;
+static BOOL    gEditPanel   = YES;
+static BOOL    gGlint       = YES;
+static BOOL    gFolderGlass = YES;
+static BOOL    gCCGlass     = YES;
+static BOOL    gLockGlass   = YES;
+static BOOL    gLockClock   = YES;
+static CGFloat gHue         = 0.6;
+static CGFloat gBright      = 0.65;
+static CGFloat gGlintStr    = 0.7;
 
 static __weak UIView *gDockView = nil;
 
 static void loadPrefs(void) {
     NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:PREFS_ID];
     [d registerDefaults:@{
-        @"tintEnabled": @YES,
-        @"hideLabels":  @YES,
-        @"glassDock":   @YES,
-        @"editPanel":   @YES,
-        @"hue":         @0.6,
-        @"brightness":  @0.65
+        @"tintEnabled": @YES, @"hideLabels": @YES, @"glassDock": @YES,
+        @"editPanel": @YES, @"glintEnabled": @YES, @"folderGlass": @YES,
+        @"ccGlass": @YES, @"lockGlass": @YES, @"lockClock": @YES,
+        @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7
     }];
-    gTint       = [d boolForKey:@"tintEnabled"];
-    gHideLabels = [d boolForKey:@"hideLabels"];
-    gGlassDock  = [d boolForKey:@"glassDock"];
-    gEditPanel  = [d boolForKey:@"editPanel"];
-    gHue        = [d floatForKey:@"hue"];
-    gBright     = [d floatForKey:@"brightness"];
+    gTint        = [d boolForKey:@"tintEnabled"];
+    gHideLabels  = [d boolForKey:@"hideLabels"];
+    gGlassDock   = [d boolForKey:@"glassDock"];
+    gEditPanel   = [d boolForKey:@"editPanel"];
+    gGlint       = [d boolForKey:@"glintEnabled"];
+    gFolderGlass = [d boolForKey:@"folderGlass"];
+    gCCGlass     = [d boolForKey:@"ccGlass"];
+    gLockGlass   = [d boolForKey:@"lockGlass"];
+    gLockClock   = [d boolForKey:@"lockClock"];
+    gHue         = [d floatForKey:@"hue"];
+    gBright      = [d floatForKey:@"brightness"];
+    gGlintStr    = [d floatForKey:@"glintStrength"];
 }
 
 static id vgValue(id obj, NSString *key) {
     @try { return [obj valueForKey:key]; }
     @catch (__unused NSException *e) { return nil; }
+}
+
+// ---------- «Жидкое стекло»: блик + светящаяся кромка ----------
+
+@interface VGGlintView : UIView
+@property (nonatomic) CGFloat radius;
+@property (nonatomic) CGFloat strength;
+@end
+
+@implementation VGGlintView {
+    CAGradientLayer *_sheen;
+    CAGradientLayer *_border;
+    CAShapeLayer *_mask;
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.userInteractionEnabled = NO;
+        _radius = 20; _strength = 0.7;
+
+        _sheen = [CAGradientLayer layer];
+        _sheen.startPoint = CGPointMake(0.2, 0);
+        _sheen.endPoint = CGPointMake(0.8, 1);
+        _sheen.locations = @[@0, @0.45, @1];
+        _sheen.masksToBounds = YES;
+        [self.layer addSublayer:_sheen];
+
+        _border = [CAGradientLayer layer];
+        _border.startPoint = CGPointMake(0, 0);
+        _border.endPoint = CGPointMake(1, 1);
+        [self.layer addSublayer:_border];
+
+        _mask = [CAShapeLayer layer];
+        _mask.fillColor = nil;
+        _mask.strokeColor = [UIColor blackColor].CGColor;
+        _mask.lineWidth = 1.2;
+        _border.mask = _mask;
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat s = self.strength;
+    UIColor *w = [UIColor whiteColor];
+    _sheen.frame = self.bounds;
+    _sheen.cornerRadius = self.radius;
+    _sheen.colors = @[ (id)[w colorWithAlphaComponent:0.30 * s].CGColor,
+                       (id)[w colorWithAlphaComponent:0.07 * s].CGColor,
+                       (id)[w colorWithAlphaComponent:0.0].CGColor ];
+    _border.frame = self.bounds;
+    _border.colors = @[ (id)[w colorWithAlphaComponent:0.95 * s].CGColor,
+                        (id)[w colorWithAlphaComponent:0.06].CGColor,
+                        (id)[w colorWithAlphaComponent:0.50 * s].CGColor ];
+    CGRect r = CGRectInset(self.bounds, 0.6, 0.6);
+    _mask.frame = self.bounds;
+    _mask.path = [UIBezierPath bezierPathWithRoundedRect:r
+                                            cornerRadius:MAX(self.radius - 0.6, 0)].CGPath;
+}
+@end
+
+static void vgGlint(UIView *host, NSInteger tag, BOOL on, CGFloat radius, CGRect frame) {
+    VGGlintView *g = (VGGlintView *)[host viewWithTag:tag];
+    if (!on) { [g removeFromSuperview]; return; }
+    if (!g) {
+        g = [[VGGlintView alloc] initWithFrame:frame];
+        g.tag = tag;
+        [host addSubview:g];
+    }
+    g.frame = frame;
+    g.radius = radius;
+    g.strength = gGlintStr;
+    [g setNeedsLayout];
+    [host bringSubviewToFront:g];
 }
 
 // ---------- Тонировка иконок ----------
@@ -80,30 +175,33 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
 
     UIView *iv = vgValue(self, @"iconImageView");
     if (![iv isKindOfClass:[UIView class]]) return;
+    CGFloat radius = iv.bounds.size.width * 0.2237;
 
     Class folderCls = NSClassFromString(@"SBFolderIconView");
     if (folderCls && [self isKindOfClass:folderCls]) {
-        iv.layer.cornerCurve = kCACornerCurveContinuous;
-        iv.layer.cornerRadius = iv.bounds.size.width * 0.2237;
-        iv.layer.borderWidth = 0.6;
-        iv.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        vgGlint(iv, kGlintTag, gFolderGlass, radius, iv.bounds);
         return;
     }
 
     UIColor *tint = [UIColor colorWithHue:gHue saturation:0.7 brightness:gBright alpha:1.0];
     vgOverlay(iv, kGrayTag, gTint, [UIColor colorWithWhite:0.5 alpha:1.0], @"colorBlendMode");
     vgOverlay(iv, kTintTag, gTint, tint, @"multiplyBlendMode");
+    vgGlint(iv, kGlintTag, gGlint, radius, iv.bounds);
 }
 
 %end
 
-// ---------- Док ----------
+// ---------- Стеклянный док ----------
 
 %hook SBDockView
 
 - (void)layoutSubviews {
     %orig;
     gDockView = self;
+
+    // Системная подложка дока перекрывает наше стекло, поэтому прячем её
+    UIView *bg = vgValue(self, @"backgroundView");
+    if ([bg isKindOfClass:[UIView class]]) bg.hidden = gGlassDock;
 
     UIVisualEffectView *glass = (UIVisualEffectView *)[self viewWithTag:kDockTag];
     if (!gGlassDock) { [glass removeFromSuperview]; return; }
@@ -116,13 +214,49 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
         glass.clipsToBounds = YES;
         glass.layer.cornerCurve = kCACornerCurveContinuous;
         glass.layer.cornerRadius = 32;
-        glass.layer.borderWidth = 0.5;
-        glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
         [self insertSubview:glass atIndex:0];
     }
-    glass.frame = CGRectInset(self.bounds, 12, 4);
+    glass.frame = CGRectInset(self.bounds, 10, 6);
+    vgGlint(glass.contentView, kGlintTag, gGlint, 32, glass.contentView.bounds);
 }
 
+%end
+
+// ---------- Центр управления ----------
+
+%hook CCUIContentModuleContainerView
+- (void)layoutSubviews {
+    %orig;
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    if (w < 20 || h < 20) return;
+    CGFloat r = self.layer.cornerRadius > 0 ? self.layer.cornerRadius : MIN(w, h) * 0.3;
+    vgGlint(self, kGlintTag, gCCGlass, r, self.bounds);
+}
+%end
+
+// ---------- Экран блокировки ----------
+
+static void vgTextColor(id v, UIColor *c) {
+    SEL s = @selector(setTextColor:);
+    if (v && [v respondsToSelector:s]) ((void (*)(id, SEL, id))objc_msgSend)(v, s, c);
+}
+
+%hook PLPlatterView
+- (void)layoutSubviews {
+    %orig;
+    if (self.bounds.size.width < 120) return;
+    vgGlint(self, kGlintTag, gLockGlass, 23.5, self.bounds);
+}
+%end
+
+%hook SBFLockScreenDateView
+- (void)layoutSubviews {
+    %orig;
+    if (!gLockClock) return;
+    UIColor *c = [UIColor colorWithHue:gHue saturation:0.30 brightness:1.0 alpha:1.0];
+    vgTextColor(vgValue(self, @"timeLabel"), c);
+    vgTextColor(vgValue(self, @"dateSubtitleView"), c);
+}
 %end
 
 // ---------- Нижняя панель в режиме редактирования ----------
@@ -186,8 +320,6 @@ static void vgGoHomePage(void) {
         UIVisualEffectView *circle = [[UIVisualEffectView alloc] initWithEffect:blur];
         circle.clipsToBounds = YES;
         circle.layer.cornerRadius = 32;
-        circle.layer.borderWidth = 0.6;
-        circle.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
         [circle.widthAnchor constraintEqualToConstant:64].active = YES;
         [circle.heightAnchor constraintEqualToConstant:64].active = YES;
 
@@ -197,14 +329,9 @@ static void vgGoHomePage(void) {
         b.tintColor = [UIColor whiteColor];
         b.tag = (NSInteger)i;
         [b addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
-        b.translatesAutoresizingMaskIntoConstraints = NO;
+        b.frame = CGRectMake(0, 0, 64, 64);
         [circle.contentView addSubview:b];
-        [NSLayoutConstraint activateConstraints:@[
-            [b.leadingAnchor constraintEqualToAnchor:circle.contentView.leadingAnchor],
-            [b.trailingAnchor constraintEqualToAnchor:circle.contentView.trailingAnchor],
-            [b.topAnchor constraintEqualToAnchor:circle.contentView.topAnchor],
-            [b.bottomAnchor constraintEqualToAnchor:circle.contentView.bottomAnchor],
-        ]];
+        vgGlint(circle.contentView, kGlintTag, YES, 32, CGRectMake(0, 0, 64, 64));
 
         UILabel *l = [[UILabel alloc] init];
         l.text = items[i][1];
@@ -232,6 +359,7 @@ static void vgGoHomePage(void) {
 
 static VGPassWindow *gPanelWindow = nil;
 static BOOL gPanelShown = NO;
+static BOOL gWantEditing = NO;
 
 static void vgSetEditing(BOOL editing) {
     if (!gEditPanel) editing = NO;
@@ -261,18 +389,29 @@ static void vgSetEditing(BOOL editing) {
     }
 }
 
-%hook SBHIconManager
-- (void)setEditing:(BOOL)editing {
-    %orig;
-    dispatch_async(dispatch_get_main_queue(), ^{ vgSetEditing(editing); });
+// Несколько хуков сообщают о режиме редактирования; берём последнее состояние
+static void vgRequestEditing(BOOL e) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gWantEditing = e;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ vgSetEditing(gWantEditing); });
+    });
 }
+
+%hook SBHIconManager
+- (void)setEditing:(BOOL)e { %orig; vgRequestEditing(e); }
 %end
 
 %hook SBIconController
-- (void)setIsEditing:(BOOL)editing {
-    %orig;
-    dispatch_async(dispatch_get_main_queue(), ^{ vgSetEditing(editing); });
-}
+- (void)setIsEditing:(BOOL)e { %orig; vgRequestEditing(e); }
+%end
+
+%hook SBFolderView
+- (void)setEditing:(BOOL)e animated:(BOOL)a { %orig; vgRequestEditing(e); }
+%end
+
+%hook SBIconListView
+- (void)setEditing:(BOOL)e animated:(BOOL)a { %orig; vgRequestEditing(e); }
 %end
 
 // ---------- Настройки ----------
