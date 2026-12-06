@@ -4,11 +4,10 @@ ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = VoidGlassPrefs
-
 VoidGlassPrefs_FILES = VGRootListController.m
 VoidGlassPrefs_FRAMEWORKS = UIKit
-VoidGlassPrefs_PRIVATE_FRAMEWORKS = Preferences
+VoidGlassPrefs_LDFLAGS = -undefined dynamic_lookup
 VoidGlassPrefs_INSTALL_PATH = /Library/PreferenceBundles
 VoidGlassPrefs_CFLAGS = -fobjc-arc
 
-include $(THEOS_MAKE_PATH)/bundle.mk 
+include $(THEOS_MAKE_PATH)/bundle.mk
