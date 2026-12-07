@@ -23,6 +23,8 @@
 
 #define PREFS_ID   @"com.yourname.voidglass"
 #define PREFS_NOTE "com.yourname.voidglass/prefschanged"
+#define WELCOME_NOTE "com.yourname.voidglass/welcome"
+#define VG_VERSION @"0.5.0"
 
 static const NSInteger kDockTag   = 0x564F4944;
 static const NSInteger kGrayTag   = 0x56475401;
@@ -51,8 +53,12 @@ static NSInteger gBgMode   = 0;    // 0 системный, 1 градиент, 
 static NSInteger gBgPreset = 0;
 static CGFloat   gBgHue    = 0.6;
 static NSData   *gBgPhoto  = nil;
+static BOOL      gSearchPill = YES;
+static BOOL      gSwipeBlur  = YES;
+static CGFloat   gSwipeStr   = 0.7;
 
 static __weak UIView *gDockView = nil;
+static void vgUpdatePill(void);
 
 static void loadPrefs(void) {
     NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:PREFS_ID];
@@ -63,7 +69,8 @@ static void loadPrefs(void) {
         @"ccGlass": @YES, @"volumeGlass": @YES,
         @"lockGlass": @YES, @"lockClock": @YES, @"lockFont": @NO, @"lockWeight": @0.3,
         @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
-        @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6
+        @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6,
+        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7
     }];
     gIconStyle   = [d integerForKey:@"iconStyle"];
     gIconSize    = [d integerForKey:@"iconSize"];
@@ -75,6 +82,9 @@ static void loadPrefs(void) {
     gBgPreset    = [d integerForKey:@"bgPreset"];
     gBgHue       = [d floatForKey:@"bgHue"];
     gBgPhoto     = [d dataForKey:@"bgPhoto"];
+    gSearchPill  = [d boolForKey:@"searchPill"];
+    gSwipeBlur   = [d boolForKey:@"swipeBlur"];
+    gSwipeStr    = [d floatForKey:@"swipeBlurStrength"];
     gHideLabels  = [d boolForKey:@"hideLabels"];
     gGlassDock   = [d boolForKey:@"glassDock"];
     gEditPanel   = [d boolForKey:@"editPanel"];
@@ -239,6 +249,7 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
 - (void)layoutSubviews {
     %orig;
     gDockView = self;
+    vgUpdatePill();
 
     // Системная подложка дока перекрывает наше стекло, поэтому прячем её
     UIView *bg = vgValue(self, @"backgroundView");
@@ -736,6 +747,7 @@ static void vgSetEditing(BOOL editing) {
     if (!gEditPanel) editing = NO;
     if (editing == gPanelShown) return;
     gPanelShown = editing;
+    vgUpdatePill();
 
     if (editing) {
         id ic = vgSharedIconController();
@@ -806,13 +818,740 @@ static void vgRequestEditing(BOOL e) {
     });
 }
 
+// ---------- Размытие при листании страниц ----------
+
+@interface SBIconScrollView : UIScrollView
+@end
+
+static const NSInteger kSwipeBlurTag = 0x56475B01;
+
+static void vgSwipeBlur(UIScrollView *sv) {
+    UIView *sup = sv.superview;
+    if (!sup) return;
+    UIView *old = [sup viewWithTag:kSwipeBlurTag];
+    CGFloat w = sv.bounds.size.width;
+    if (!gSwipeBlur || w < 1 || sv.contentSize.width < w * 1.01) { [old removeFromSuperview]; return; }
+
+    UIVisualEffectView *bv = (UIVisualEffectView *)old;
+    if (!bv) {
+        bv = [[UIVisualEffectView alloc] initWithEffect:
+              [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+        bv.tag = kSwipeBlurTag;
+        bv.userInteractionEnabled = NO;
+        bv.alpha = 0;
+        [sup insertSubview:bv aboveSubview:sv];
+    }
+    bv.frame = sv.frame;
+    CGFloat p = sv.contentOffset.x / w;
+    CGFloat frac = fabs(p - round(p));            // 0 в центре страницы, 0.5 между страницами
+    bv.alpha = MIN(1.0, frac * 2.0) * gSwipeStr;
+}
+
+%hook SBIconScrollView
+- (void)setContentOffset:(CGPoint)o { %orig; vgSwipeBlur(self); }
+- (void)layoutSubviews { %orig; vgSwipeBlur(self); }
+%end
+
+// ---------- Своя клавиатура ----------
+
+@interface VGKeyboardView : UIView
+@property (nonatomic, copy) void (^onText)(NSString *);
+@property (nonatomic, copy) void (^onDelete)(void);
+@property (nonatomic, copy) void (^onGo)(void);
+@end
+
+@implementation VGKeyboardView {
+    BOOL _ru, _shift;
+    CGFloat _builtW;
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        _ru = YES;
+        self.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.55];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (fabs(_builtW - self.bounds.size.width) > 0.5) [self rebuild];
+}
+
+- (UIButton *)keyTitle:(NSString *)t symbol:(NSString *)sym frame:(CGRect)fr
+                action:(SEL)a blue:(BOOL)blue alpha:(CGFloat)alpha {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = fr;
+    b.backgroundColor = blue ? vgHex(0x0A84FF) : [UIColor colorWithWhite:1 alpha:alpha];
+    b.layer.cornerRadius = 8;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    if (sym) {
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium];
+        [b setImage:[UIImage systemImageNamed:sym withConfiguration:cfg] forState:UIControlStateNormal];
+        b.tintColor = [UIColor whiteColor];
+    }
+    if (t) {
+        [b setTitle:t forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightRegular];
+    }
+    [b addTarget:self action:a forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:b];
+    return b;
+}
+
+- (void)rebuild {
+    for (UIView *v in [self.subviews copy]) [v removeFromSuperview];
+    _builtW = self.bounds.size.width;
+
+    NSArray *rows = _ru ? @[@"йцукенгшщзхъ", @"фывапролджэ", @"ячсмитьбю"]
+                        : @[@"qwertyuiop", @"asdfghjkl", @"zxcvbnm"];
+    CGFloat W = self.bounds.size.width, m = 5, gap = 5, kh = 42, vg = 10;
+    NSUInteger maxN = [rows[0] length];
+    CGFloat kw = (W - 2 * m - (maxN - 1) * gap) / maxN;
+    CGFloat y = 8;
+
+    for (NSUInteger r = 0; r < 3; r++) {
+        NSString *row = rows[r];
+        NSUInteger n = row.length;
+        BOOL third = (r == 2);
+        CGFloat special = third ? kw * 1.4 : 0;
+        CGFloat total = n * kw + (n - 1) * gap + (third ? 2 * (special + gap) : 0);
+        CGFloat x = (W - total) / 2;
+        if (third) {
+            [self keyTitle:nil symbol:(_shift ? @"shift.fill" : @"shift")
+                     frame:CGRectMake(x, y, special, kh) action:@selector(shiftTap)
+                      blue:NO alpha:(_shift ? 0.40 : 0.12)];
+            x += special + gap;
+        }
+        for (NSUInteger i = 0; i < n; i++) {
+            NSString *ch = [row substringWithRange:NSMakeRange(i, 1)];
+            if (_shift) ch = [ch uppercaseString];
+            [self keyTitle:ch symbol:nil frame:CGRectMake(x, y, kw, kh)
+                    action:@selector(letterTap:) blue:NO alpha:0.18];
+            x += kw + gap;
+        }
+        if (third) {
+            [self keyTitle:nil symbol:@"delete.left" frame:CGRectMake(x, y, special, kh)
+                    action:@selector(delTap) blue:NO alpha:0.12];
+        }
+        y += kh + vg;
+    }
+
+    CGFloat lw = kw * 1.8, gw = kw * 3.0;
+    UIButton *lang = [self keyTitle:(_ru ? @"RU" : @"EN") symbol:nil frame:CGRectMake(m, y, lw, kh)
+                             action:@selector(langTap) blue:NO alpha:0.12];
+    lang.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    UIButton *space = [self keyTitle:(_ru ? @"пробел" : @"space") symbol:nil
+                               frame:CGRectMake(m + lw + gap, y, W - 2 * m - lw - gw - 2 * gap, kh)
+                              action:@selector(spaceTap) blue:NO alpha:0.18];
+    space.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+    UIButton *go = [self keyTitle:@"Найти" symbol:nil frame:CGRectMake(W - m - gw, y, gw, kh)
+                           action:@selector(goTap) blue:YES alpha:0];
+    go.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+}
+
+- (void)letterTap:(UIButton *)b {
+    NSString *t = [b titleForState:UIControlStateNormal];
+    if (self.onText && t) self.onText(t);
+    if (_shift) { _shift = NO; [self rebuild]; }
+}
+- (void)shiftTap { _shift = !_shift; [self rebuild]; }
+- (void)langTap  { _ru = !_ru; _shift = NO; [self rebuild]; }
+- (void)delTap   { if (self.onDelete) self.onDelete(); }
+- (void)spaceTap { if (self.onText) self.onText(@" "); }
+- (void)goTap    { if (self.onGo) self.onGo(); }
+@end
+
+// ---------- Свой поиск ----------
+
+static NSArray<NSDictionary *> *vgInstalledApps(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    Class c = NSClassFromString(@"LSApplicationWorkspace");
+    SEL dw = NSSelectorFromString(@"defaultWorkspace");
+    id ws = (c && [c respondsToSelector:dw]) ? ((id (*)(id, SEL))objc_msgSend)(c, dw) : nil;
+    SEL all = NSSelectorFromString(@"allInstalledApplications");
+    NSArray *apps = (ws && [ws respondsToSelector:all]) ? ((id (*)(id, SEL))objc_msgSend)(ws, all) : nil;
+    for (id a in apps) {
+        NSString *name = vgValue(a, @"localizedName");
+        NSString *bid = vgValue(a, @"applicationIdentifier");
+        NSArray *tags = vgValue(a, @"appTags");
+        if (![name isKindOfClass:[NSString class]] || ![bid isKindOfClass:[NSString class]] || !name.length) continue;
+        if ([tags isKindOfClass:[NSArray class]] && [tags containsObject:@"hidden"]) continue;
+        [out addObject:@{ @"name": name, @"bid": bid }];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+        return [x[@"name"] localizedCaseInsensitiveCompare:y[@"name"]];
+    }];
+    return out;
+}
+
+static UIImage *vgAppIcon(NSString *bid) {
+    Class c = [UIImage class];
+    SEL s = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if ([c respondsToSelector:s]) {
+        return ((UIImage *(*)(id, SEL, id, int, CGFloat))objc_msgSend)(c, s, bid, 2, [UIScreen mainScreen].scale);
+    }
+    return nil;
+}
+
+static void vgLaunchApp(NSString *bid) {
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL s = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+    if ([app respondsToSelector:s]) {
+        ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(app, s, bid, NO);
+        return;
+    }
+    Class c = NSClassFromString(@"LSApplicationWorkspace");
+    SEL dw = NSSelectorFromString(@"defaultWorkspace");
+    id ws = (c && [c respondsToSelector:dw]) ? ((id (*)(id, SEL))objc_msgSend)(c, dw) : nil;
+    SEL o = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if (ws && [ws respondsToSelector:o]) ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, o, bid);
+}
+
+@interface VGSearchView : UIView
+@end
+
+@implementation VGSearchView {
+    NSMutableString *_q;
+    NSArray<NSDictionary *> *_apps;
+    NSArray<NSDictionary *> *_shown;
+    UIView *_field;
+    UILabel *_qLabel;
+    UIButton *_cancel;
+    UIView *_box;
+    VGKeyboardView *_kb;
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _q = [NSMutableString string];
+        _apps = vgInstalledApps();
+
+        UIVisualEffectView *bg = [[UIVisualEffectView alloc] initWithEffect:
+            [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
+        bg.frame = self.bounds;
+        bg.autoresizingMask = self.autoresizingMask;
+        [self addSubview:bg];
+
+        _field = [[UIView alloc] init];
+        _field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
+        _field.layer.cornerRadius = 24;
+        _field.layer.cornerCurve = kCACornerCurveContinuous;
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+        UIImageView *mag = [[UIImageView alloc] initWithImage:
+            [UIImage systemImageNamed:@"magnifyingglass" withConfiguration:cfg]];
+        mag.tintColor = [UIColor whiteColor];
+        mag.frame = CGRectMake(14, 14, 20, 20);
+        [_field addSubview:mag];
+        _qLabel = vgLabel(@"", 19, UIFontWeightRegular, [UIColor whiteColor]);
+        [_field addSubview:_qLabel];
+        [self addSubview:_field];
+
+        _cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_cancel setTitle:@"Отмена" forState:UIControlStateNormal];
+        _cancel.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightRegular];
+        [_cancel addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:_cancel];
+
+        _box = [[UIView alloc] init];
+        [self addSubview:_box];
+
+        _kb = [[VGKeyboardView alloc] init];
+        __weak VGSearchView *ws = self;
+        _kb.onText = ^(NSString *t) { [ws typed:t]; };
+        _kb.onDelete = ^{ [ws backspace]; };
+        _kb.onGo = ^{ [ws go]; };
+        [self addSubview:_kb];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+    UIEdgeInsets si = self.safeAreaInsets;
+    CGFloat top = MAX(si.top, 20) + 10;
+    _cancel.frame = CGRectMake(W - 16 - 66, top, 66, 48);
+    _field.frame = CGRectMake(16, top, W - 36 - 66, 48);
+    _qLabel.frame = CGRectMake(44, 0, _field.bounds.size.width - 56, 48);
+    CGFloat kbH = 216 + si.bottom;
+    _kb.frame = CGRectMake(0, H - kbH, W, kbH);
+    _box.frame = CGRectMake(16, top + 60, W - 32, _kb.frame.origin.y - (top + 60) - 8);
+    [self refresh];
+}
+
+- (void)refresh {
+    for (UIView *v in [_box.subviews copy]) [v removeFromSuperview];
+    NSString *q = [_q lowercaseString];
+    _qLabel.text = _q.length ? _q : @"Поиск";
+    _qLabel.textColor = _q.length ? [UIColor whiteColor] : [UIColor colorWithWhite:1 alpha:0.5];
+
+    NSMutableArray *res = [NSMutableArray array];
+    if (q.length) {
+        for (NSString *k in @[@"void", @"glass", @"voidglass", @"настройки", @"твик"]) {
+            if ([k hasPrefix:q]) {
+                [res addObject:@{ @"name": @"Настройки VoidGlass", @"bid": @"voidglass.settings" }];
+                break;
+            }
+        }
+    }
+    for (NSDictionary *a in _apps) {
+        if (!q.length || [[a[@"name"] lowercaseString] containsString:q]) [res addObject:a];
+        if (res.count >= 12) break;
+    }
+
+    CGFloat rowH = 56, gap = 6;
+    NSInteger maxRows = MAX(1, (NSInteger)floor((_box.bounds.size.height + gap) / (rowH + gap)));
+    NSInteger n = MIN((NSInteger)res.count, maxRows);
+    _shown = [res subarrayWithRange:NSMakeRange(0, n)];
+
+    for (NSInteger i = 0; i < n; i++) {
+        NSDictionary *a = res[i];
+        UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
+        row.frame = CGRectMake(0, i * (rowH + gap), _box.bounds.size.width, rowH);
+        row.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+        row.layer.cornerRadius = 16;
+        row.layer.cornerCurve = kCACornerCurveContinuous;
+        row.tag = i;
+        [row addTarget:self action:@selector(rowTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+        UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(10, 8, 40, 40)];
+        icon.layer.cornerRadius = 10;
+        icon.clipsToBounds = YES;
+        icon.userInteractionEnabled = NO;
+        UIImage *img = [a[@"bid"] isEqualToString:@"voidglass.settings"] ? nil : vgAppIcon(a[@"bid"]);
+        if (img) icon.image = img;
+        else {
+            icon.backgroundColor = vgHex(0x4A7DFF);
+            icon.contentMode = UIViewContentModeCenter;
+            icon.tintColor = [UIColor whiteColor];
+            icon.image = [UIImage systemImageNamed:@"drop.fill"];
+        }
+        [row addSubview:icon];
+
+        UILabel *l = vgLabel(a[@"name"], 18, UIFontWeightMedium, [UIColor whiteColor]);
+        l.frame = CGRectMake(62, 0, row.bounds.size.width - 76, rowH);
+        l.userInteractionEnabled = NO;
+        [row addSubview:l];
+        [_box addSubview:row];
+    }
+    if (!n) {
+        UILabel *e = vgLabel(@"Ничего не найдено", 17, UIFontWeightRegular, [UIColor colorWithWhite:1 alpha:0.6]);
+        e.frame = CGRectMake(0, 10, _box.bounds.size.width, 30);
+        [_box addSubview:e];
+    }
+}
+
+- (void)typed:(NSString *)t { [_q appendString:t]; [self refresh]; }
+
+- (void)backspace {
+    if (!_q.length) return;
+    NSRange r = [_q rangeOfComposedCharacterSequenceAtIndex:_q.length - 1];
+    [_q deleteCharactersInRange:r];
+    [self refresh];
+}
+
+- (void)open:(NSDictionary *)a {
+    if ([a[@"bid"] isEqualToString:@"voidglass.settings"]) vgOpenURL(@"prefs:root=VoidGlass");
+    else vgLaunchApp(a[@"bid"]);
+    [self close];
+}
+
+- (void)rowTapped:(UIButton *)b { if (b.tag < (NSInteger)_shown.count) [self open:_shown[b.tag]]; }
+- (void)go { if (_shown.count) [self open:_shown[0]]; }
+
+- (void)close {
+    [UIView animateWithDuration:0.18 animations:^{ self.alpha = 0; }
+                     completion:^(BOOL f) { [self removeFromSuperview]; }];
+}
+@end
+
+static void vgShowSearch(void) {
+    id ic = vgSharedIconController();
+    UIView *host = [ic isKindOfClass:[UIViewController class]] ? [(UIViewController *)ic view] : nil;
+    if (!host) return;
+    for (UIView *v in host.subviews) if ([v isKindOfClass:[VGSearchView class]]) return;
+    VGSearchView *sv = [[VGSearchView alloc] initWithFrame:host.bounds];
+    sv.alpha = 0;
+    [host addSubview:sv];
+    [UIView animateWithDuration:0.22 animations:^{ sv.alpha = 1; }];
+}
+
+// ---------- Siri ----------
+
+static void vgOpenSiri(void) {
+    Class c = NSClassFromString(@"SBAssistantController");
+    SEL si = NSSelectorFromString(@"sharedInstance");
+    id ac = (c && [c respondsToSelector:si]) ? ((id (*)(id, SEL))objc_msgSend)(c, si) : nil;
+    SEL down = NSSelectorFromString(@"handleSiriButtonDownEventFromSource:activationEvent:");
+    SEL up = NSSelectorFromString(@"handleSiriButtonUpEventFromSource:");
+    if (ac && [ac respondsToSelector:down]) {
+        ((void (*)(id, SEL, int, int))objc_msgSend)(ac, down, 1, 1);
+        if ([ac respondsToSelector:up]) ((void (*)(id, SEL, int))objc_msgSend)(ac, up, 1);
+    }
+}
+
+// ---------- Пилюля «Поиск» и кнопка Siri вместо точек страниц ----------
+
+@interface VGPillView : VGPassView
+@end
+
+@implementation VGPillView {
+    UIVisualEffectView *_search, *_cube;
+}
+
+- (UIVisualEffectView *)glassWithRadius:(CGFloat)r {
+    UIVisualEffectView *g = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    g.clipsToBounds = YES;
+    g.layer.cornerRadius = r;
+    g.layer.cornerCurve = kCACornerCurveContinuous;
+    [self addSubview:g];
+    return g;
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium];
+
+        _search = [self glassWithRadius:17];
+        UIImageView *mag = [[UIImageView alloc] initWithImage:
+            [UIImage systemImageNamed:@"magnifyingglass" withConfiguration:cfg]];
+        mag.tintColor = [UIColor whiteColor];
+        mag.frame = CGRectMake(14, 7, 20, 20);
+        [_search.contentView addSubview:mag];
+        UILabel *l = vgLabel(@"Поиск", 16, UIFontWeightMedium, [UIColor whiteColor]);
+        l.frame = CGRectMake(40, 0, 80, 34);
+        [_search.contentView addSubview:l];
+        UIButton *sb = [UIButton buttonWithType:UIButtonTypeCustom];
+        sb.frame = CGRectMake(0, 0, 124, 34);
+        [sb addTarget:self action:@selector(searchTap) forControlEvents:UIControlEventTouchUpInside];
+        [_search.contentView addSubview:sb];
+
+        _cube = [self glassWithRadius:17];
+        UIImage *cubeImg = [UIImage systemImageNamed:@"cube" withConfiguration:cfg]
+                        ?: [UIImage systemImageNamed:@"cube.transparent" withConfiguration:cfg];
+        UIButton *cb = [UIButton buttonWithType:UIButtonTypeCustom];
+        cb.frame = CGRectMake(0, 0, 34, 34);
+        [cb setImage:cubeImg forState:UIControlStateNormal];
+        cb.tintColor = [UIColor whiteColor];
+        [cb addTarget:self action:@selector(cubeTap) forControlEvents:UIControlEventTouchUpInside];
+        [_cube.contentView addSubview:cb];
+
+        vgGlint(_search.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 124, 34));
+        vgGlint(_cube.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 34, 34));
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat total = 124 + 10 + 34;
+    CGFloat x0 = (self.bounds.size.width - total) / 2;
+    _search.frame = CGRectMake(x0, 0, 124, 34);
+    _cube.frame = CGRectMake(x0 + 134, 0, 34, 34);
+}
+
+- (void)searchTap { vgShowSearch(); }
+- (void)cubeTap { vgOpenSiri(); }
+@end
+
+static VGPillView *gPill = nil;
+static BOOL gDotsHidden = NO;
+static __weak UIView *gDots = nil;
+
+static UIView *vgFindDots(UIView *v) {
+    NSString *n = NSStringFromClass([v class]);
+    if ([v isKindOfClass:[UIPageControl class]] || [n containsString:@"PageControl"]) return v;
+    for (UIView *s in v.subviews) {
+        UIView *r = vgFindDots(s);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static void vgUpdatePill(void) {
+    id ic = vgSharedIconController();
+    UIView *host = [ic isKindOfClass:[UIViewController class]] ? [(UIViewController *)ic view] : nil;
+    if (!host) return;
+
+    if (!gDots || !gDots.window) gDots = vgFindDots(host);
+    BOOL show = gSearchPill && !gPanelShown && gDockView.window;
+
+    if (!show) {
+        gPill.hidden = YES;
+        if (gDotsHidden) { gDots.alpha = 1; gDotsHidden = NO; }
+        return;
+    }
+    if (!gPill) gPill = [[VGPillView alloc] init];
+    if (gPill.superview != host) [host addSubview:gPill];
+    UIView *dock = gDockView;
+    CGRect dr = [host convertRect:dock.bounds fromView:dock];
+    gPill.frame = CGRectMake(0, CGRectGetMinY(dr) - 8 - 34, host.bounds.size.width, 34);
+    gPill.hidden = NO;
+    [host bringSubviewToFront:gPill];
+    if (gDots && gDots.alpha != 0) gDots.alpha = 0;
+    gDotsHidden = YES;
+}
+
+// ---------- Приветствие и «Что нового» ----------
+
+static const NSInteger kWelcomeTag = 0x56475E01;
+
+static UIView *vgNewsRow(NSString *sym, uint32_t color, NSString *title, NSString *sub) {
+    UIView *box = [[UIView alloc] init];
+    box.backgroundColor = vgHex(color);
+    box.layer.cornerRadius = 13;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    [box.widthAnchor constraintEqualToConstant:44].active = YES;
+    [box.heightAnchor constraintEqualToConstant:44].active = YES;
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
+    UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:sym withConfiguration:cfg]];
+    iv.tintColor = [UIColor whiteColor];
+    iv.contentMode = UIViewContentModeCenter;
+    iv.frame = CGRectMake(0, 0, 44, 44);
+    [box addSubview:iv];
+
+    UILabel *t = vgLabel(title, 17, UIFontWeightSemibold, [UIColor whiteColor]);
+    UILabel *s = vgLabel(sub, 14, UIFontWeightRegular, vgHex(0xBDBDC7));
+    s.numberOfLines = 0;
+    UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[t, s]];
+    labels.axis = UILayoutConstraintAxisVertical;
+    labels.spacing = 2;
+
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[box, labels]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 14;
+    return row;
+}
+
+@interface VGWelcomeView : UIView
+- (instancetype)initWithFrame:(CGRect)f first:(BOOL)first;
+@end
+
+@implementation VGWelcomeView {
+    UIView *_welcome, *_news, *_logo;
+    UIButton *_next;
+}
+
+- (UIButton *)blueButton:(NSString *)title action:(SEL)a {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    b.backgroundColor = vgHex(0x0A84FF);
+    b.layer.cornerRadius = 27;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b addTarget:self action:a forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (instancetype)initWithFrame:(CGRect)f first:(BOOL)first {
+    if ((self = [super initWithFrame:f])) {
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+        UIVisualEffectView *bg = [[UIVisualEffectView alloc] initWithEffect:
+            [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
+        bg.frame = self.bounds;
+        bg.autoresizingMask = self.autoresizingMask;
+        [self addSubview:bg];
+        UIView *tint = [[UIView alloc] initWithFrame:self.bounds];
+        tint.backgroundColor = [UIColor colorWithRed:0.03 green:0.05 blue:0.12 alpha:0.5];
+        tint.autoresizingMask = self.autoresizingMask;
+        [self addSubview:tint];
+
+        // ----- Приветствие -----
+        _welcome = [[UIView alloc] initWithFrame:self.bounds];
+        _welcome.autoresizingMask = self.autoresizingMask;
+        [self addSubview:_welcome];
+
+        _logo = [[UIView alloc] init];
+        _logo.backgroundColor = vgHex(0x4A7DFF);
+        _logo.layer.cornerRadius = 34;
+        _logo.layer.cornerCurve = kCACornerCurveContinuous;
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:56 weight:UIImageSymbolWeightMedium];
+        UIImageView *drop = [[UIImageView alloc] initWithImage:
+            [UIImage systemImageNamed:@"drop.fill" withConfiguration:cfg]];
+        drop.tintColor = [UIColor whiteColor];
+        drop.contentMode = UIViewContentModeCenter;
+        drop.frame = CGRectMake(0, 0, 120, 120);
+        [_logo addSubview:drop];
+        [_logo.widthAnchor constraintEqualToConstant:120].active = YES;
+        [_logo.heightAnchor constraintEqualToConstant:120].active = YES;
+
+        UILabel *title = vgLabel(first ? @"Добро пожаловать\nв VoidGlass" : @"VoidGlass обновлён",
+                                 32, UIFontWeightBold, [UIColor whiteColor]);
+        title.numberOfLines = 0;
+        title.textAlignment = NSTextAlignmentCenter;
+        UILabel *sub = vgLabel([NSString stringWithFormat:@"Версия %@", VG_VERSION],
+                               17, UIFontWeightMedium, vgHex(0xBDBDC7));
+
+        UIStackView *box = [[UIStackView alloc] initWithArrangedSubviews:@[_logo, title, sub]];
+        box.axis = UILayoutConstraintAxisVertical;
+        box.alignment = UIStackViewAlignmentCenter;
+        box.spacing = 18;
+        box.translatesAutoresizingMaskIntoConstraints = NO;
+        [_welcome addSubview:box];
+
+        _next = [self blueButton:@"Далее" action:@selector(nextTapped)];
+        [_welcome addSubview:_next];
+        [NSLayoutConstraint activateConstraints:@[
+            [box.centerXAnchor constraintEqualToAnchor:_welcome.centerXAnchor],
+            [box.centerYAnchor constraintEqualToAnchor:_welcome.centerYAnchor constant:-40],
+            [box.leadingAnchor constraintGreaterThanOrEqualToAnchor:_welcome.leadingAnchor constant:24],
+            [_next.leadingAnchor constraintEqualToAnchor:_welcome.leadingAnchor constant:32],
+            [_next.trailingAnchor constraintEqualToAnchor:_welcome.trailingAnchor constant:-32],
+            [_next.bottomAnchor constraintEqualToAnchor:_welcome.safeAreaLayoutGuide.bottomAnchor constant:-24],
+            [_next.heightAnchor constraintEqualToConstant:54],
+        ]];
+
+        // ----- Что нового -----
+        _news = [[UIView alloc] initWithFrame:self.bounds];
+        _news.autoresizingMask = self.autoresizingMask;
+        _news.alpha = 0;
+        [self addSubview:_news];
+
+        UILabel *nt = vgLabel(@"Что нового", 34, UIFontWeightBold, [UIColor whiteColor]);
+        UILabel *ns = vgLabel([NSString stringWithFormat:@"VoidGlass %@", VG_VERSION],
+                              16, UIFontWeightMedium, vgHex(0xBDBDC7));
+        UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[nt, ns]];
+        head.axis = UILayoutConstraintAxisVertical;
+        head.spacing = 2;
+        head.translatesAutoresizingMaskIntoConstraints = NO;
+        [_news addSubview:head];
+
+        NSArray *items = @[
+            @[@"magnifyingglass", @0x4A7DFF, @"Поиск вместо точек", @"Стеклянная пилюля над доком и кнопка Siri рядом"],
+            @[@"drop.fill", @0x7B61FF, @"Размытие при листании", @"Страницы плавно размываются, когда ты листаешь"],
+            @[@"keyboard", @0x2DA57A, @"Своя клавиатура", @"Русская и английская раскладки в поиске"],
+            @[@"text.magnifyingglass", @0xE0A030, @"Поиск по настройкам", @"Нужный пункт находится за секунду"],
+            @[@"hand.wave.fill", @0xE5533D, @"Приветствие", @"Этот экран появляется после каждого обновления"],
+        ];
+        UIStackView *rows = [[UIStackView alloc] init];
+        rows.axis = UILayoutConstraintAxisVertical;
+        rows.spacing = 18;
+        rows.translatesAutoresizingMaskIntoConstraints = NO;
+        for (NSArray *it in items) {
+            [rows addArrangedSubview:vgNewsRow(it[0], [it[1] unsignedIntValue], it[2], it[3])];
+        }
+        UIScrollView *sc = [[UIScrollView alloc] init];
+        sc.translatesAutoresizingMaskIntoConstraints = NO;
+        [sc addSubview:rows];
+        [_news addSubview:sc];
+
+        UIButton *done = [self blueButton:@"Закрыть" action:@selector(doneTapped)];
+        [_news addSubview:done];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [head.topAnchor constraintEqualToAnchor:_news.safeAreaLayoutGuide.topAnchor constant:28],
+            [head.leadingAnchor constraintEqualToAnchor:_news.leadingAnchor constant:28],
+            [sc.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:22],
+            [sc.leadingAnchor constraintEqualToAnchor:_news.leadingAnchor],
+            [sc.trailingAnchor constraintEqualToAnchor:_news.trailingAnchor],
+            [sc.bottomAnchor constraintEqualToAnchor:done.topAnchor constant:-16],
+            [rows.topAnchor constraintEqualToAnchor:sc.contentLayoutGuide.topAnchor],
+            [rows.bottomAnchor constraintEqualToAnchor:sc.contentLayoutGuide.bottomAnchor],
+            [rows.leadingAnchor constraintEqualToAnchor:sc.frameLayoutGuide.leadingAnchor constant:28],
+            [rows.trailingAnchor constraintEqualToAnchor:sc.frameLayoutGuide.trailingAnchor constant:-28],
+            [done.leadingAnchor constraintEqualToAnchor:_news.leadingAnchor constant:32],
+            [done.trailingAnchor constraintEqualToAnchor:_news.trailingAnchor constant:-32],
+            [done.bottomAnchor constraintEqualToAnchor:_news.safeAreaLayoutGuide.bottomAnchor constant:-24],
+            [done.heightAnchor constraintEqualToConstant:54],
+        ]];
+
+        // Появление приветствия
+        _logo.transform = CGAffineTransformMakeScale(0.5, 0.5);
+        _logo.alpha = 0;
+        [UIView animateWithDuration:0.7 delay:0.1 usingSpringWithDamping:0.6 initialSpringVelocity:0.5
+                            options:0 animations:^{
+            self->_logo.transform = CGAffineTransformIdentity;
+            self->_logo.alpha = 1;
+        } completion:nil];
+    }
+    return self;
+}
+
+// Синяя волна растекается от кнопки по экрану, потом открывается «Что нового»
+- (void)nextTapped {
+    _next.userInteractionEnabled = NO;
+    CGPoint c = [self convertPoint:_next.center fromView:_welcome];
+    UIView *wave = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    wave.center = c;
+    wave.backgroundColor = vgHex(0x0A84FF);
+    wave.layer.cornerRadius = 20;
+    wave.userInteractionEnabled = NO;
+    [self insertSubview:wave belowSubview:_news];
+
+    CGFloat S = 2.2 * hypot(self.bounds.size.width, self.bounds.size.height) / 40.0;
+
+    [UIView animateWithDuration:0.3 animations:^{
+        self->_logo.transform = CGAffineTransformMakeScale(1.3, 1.3);
+    }];
+    [UIView animateWithDuration:0.6 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        wave.transform = CGAffineTransformMakeScale(S, S);
+    } completion:^(BOOL f) {
+        self->_welcome.alpha = 0;
+        self->_news.transform = CGAffineTransformMakeScale(0.94, 0.94);
+        [UIView animateWithDuration:0.55 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.4
+                            options:0 animations:^{
+            self->_news.alpha = 1;
+            self->_news.transform = CGAffineTransformIdentity;
+            wave.alpha = 0;
+        } completion:^(BOOL f2) { [wave removeFromSuperview]; }];
+    }];
+}
+
+- (void)doneTapped {
+    [vgDefs() setObject:VG_VERSION forKey:@"seenVersion"];
+    [UIView animateWithDuration:0.25 animations:^{
+        self.alpha = 0;
+        self.transform = CGAffineTransformMakeScale(1.05, 1.05);
+    } completion:^(BOOL f) { [self removeFromSuperview]; }];
+}
+@end
+
+static void vgShowWelcome(BOOL force) {
+    id ic = vgSharedIconController();
+    UIView *host = [ic isKindOfClass:[UIViewController class]] ? [(UIViewController *)ic view] : nil;
+    if (!host || [host viewWithTag:kWelcomeTag]) return;
+    NSString *seen = [vgDefs() stringForKey:@"seenVersion"];
+    if (!force && [seen isEqualToString:VG_VERSION]) return;
+    VGWelcomeView *w = [[VGWelcomeView alloc] initWithFrame:host.bounds first:(seen == nil && !force)];
+    w.tag = kWelcomeTag;
+    w.alpha = 0;
+    [host addSubview:w];
+    [UIView animateWithDuration:0.3 animations:^{ w.alpha = 1; }];
+}
+
+static BOOL gWelcomeChecked = NO;
+static void vgMaybeWelcome(void) {
+    if (gWelcomeChecked) return;
+    gWelcomeChecked = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ vgShowWelcome(NO); });
+}
+
+static void welcomeNote(CFNotificationCenterRef c, void *o, CFStringRef n,
+                        const void *obj, CFDictionaryRef u) {
+    dispatch_async(dispatch_get_main_queue(), ^{ vgShowWelcome(YES); });
+}
+
 %hook SBHIconManager
 - (void)setEditing:(BOOL)e { %orig; vgRequestEditing(e); }
 %end
 
 %hook SBIconController
 - (void)setIsEditing:(BOOL)e { %orig; vgRequestEditing(e); }
-- (void)viewDidLayoutSubviews { %orig; vgApplyBackground(); }
+- (void)viewDidLayoutSubviews { %orig; vgApplyBackground(); vgUpdatePill(); vgMaybeWelcome(); }
 %end
 
 %hook SBFolderView
@@ -831,6 +1570,7 @@ static void prefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n,
         loadPrefs();
         vgApplyBackground();
         vgRelayoutAll();   // изменения применяются сразу, без респринга
+        vgUpdatePill();
     });
 }
 
@@ -842,4 +1582,7 @@ static void prefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n,
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *t) { vgPoll(); }];
     });
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+        NULL, welcomeNote, CFSTR(WELCOME_NOTE), NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately);
 }
