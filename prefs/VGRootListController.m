@@ -44,7 +44,8 @@ static NSDictionary *VGDefaults(void) {
         @"ccGlass": @YES, @"volumeGlass": @YES,
         @"lockGlass": @YES, @"lockClock": @YES, @"lockFont": @NO, @"lockWeight": @0.3,
         @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
-        @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6
+        @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6,
+        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7
     };
 }
 
@@ -79,6 +80,7 @@ static NSDictionary *VGDefaults(void) {
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     scroll.alwaysBounceVertical = YES;
+    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.view addSubview:scroll];
 
     UIStackView *stack = [[UIStackView alloc] init];
@@ -393,7 +395,10 @@ static NSDictionary *VGDefaults(void) {
     UIView *b = [self switchRowSymbol:@"slider.horizontal.3" color:VGHex(0x7B61FF)
                                 title:@"Панель в режиме редактирования"
                                   sub:@"Кнопки внизу при зажатии пустого места" key:@"editPanel"];
-    [stack addArrangedSubview:[self cardWithRows:@[a, b]]];
+    UIView *c = [self switchRowSymbol:@"magnifyingglass" color:VGHex(0x4A7DFF)
+                                title:@"Поиск вместо точек"
+                                  sub:@"Пилюля «Поиск» и кнопка Siri над доком" key:@"searchPill"];
+    [stack addArrangedSubview:[self cardWithRows:@[a, b, c]]];
 }
 @end
 
@@ -452,6 +457,13 @@ static NSDictionary *VGDefaults(void) {
     UIView *b = [self switchRowSymbol:@"folder.fill" color:VGHex(0x4A7DFF)
                                 title:@"Стеклянные папки" sub:nil key:@"folderGlass"];
     [stack addArrangedSubview:[self cardWithRows:@[a, b]]];
+
+    UIView *sw = [self switchRowSymbol:@"square.stack.3d.down.right.fill" color:VGHex(0x7B61FF)
+                                 title:@"Размытие при листании"
+                                   sub:@"Страницы размываются, пока ты листаешь" key:@"swipeBlur"];
+    UIView *sws = [self sliderRowSymbol:@"circle.lefthalf.filled" color:VGHex(0x7B61FF)
+                                  title:@"Сила размытия" key:@"swipeBlurStrength" min:0.2 max:1];
+    [stack addArrangedSubview:[self cardWithRows:@[sw, sws]]];
 }
 @end
 
@@ -612,33 +624,116 @@ static UIImage *VGFit(UIImage *img, CGSize size) {
 - (NSString *)pageTitle { return @"О твике"; }
 - (void)buildContent:(UIStackView *)stack {
     UIView *h = [self rowWithSymbol:@"drop.fill" color:VGHex(0x4A7DFF) size:56
-                              title:@"VoidGlass" sub:@"Версия 0.4.0" accessory:nil];
+                              title:@"VoidGlass" sub:@"Версия 0.5.0" accessory:nil];
     [stack addArrangedSubview:[self cardWithRows:@[h]]];
+    UIView *w = [self actionRowSymbol:@"hand.wave.fill" color:VGHex(0xE5533D)
+                                title:@"Показать приветствие"
+                                  sub:@"Приветствие и «Что нового»" action:@selector(showWelcome)];
+    [stack addArrangedSubview:[self cardWithRows:@[w]]];
     [stack addArrangedSubview:[self hintLabel:@"Rootless-твик для iOS 15 (Dopamine). Стиль вдохновлён Void Launcher от AnonLab."]];
+}
+- (void)showWelcome {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFSTR("com.yourname.voidglass/welcome"), NULL, NULL, YES);
+    [self toast:@"Открой главный экран"];
 }
 @end
 
 #pragma mark - Корневая страница
 
-@interface VGRootListController : VGPageController
+@interface VGRootListController : VGPageController <UITextFieldDelegate>
+@property (nonatomic, strong) UIStackView *normalStack;
+@property (nonatomic, strong) UIStackView *resultsStack;
 @end
+
 @implementation VGRootListController
 
 - (NSString *)pageTitle { return @"Настройки"; }
 
+// Индекс для поиска: название, раздел, страница, значок, цвет, ключевые слова
+- (NSArray *)searchIndex {
+    return @[
+        @[@"Скрыть подписи иконок", @"Главный экран", [VGHomePage class], @"eye.slash.fill", @0x2DA57A, @"подписи названия текст"],
+        @[@"Панель в режиме редактирования", @"Главный экран", [VGHomePage class], @"slider.horizontal.3", @0x7B61FF, @"кнопки зажать редактирование"],
+        @[@"Поиск вместо точек", @"Главный экран", [VGHomePage class], @"magnifyingglass", @0x4A7DFF, @"пилюля siri сири кубик кнопка точки страниц"],
+        @[@"Стиль иконок", @"Иконки", [VGIconsPage class], @"paintpalette.fill", @0x7B61FF, @"красочный тёмный прозрачный тонированный"],
+        @[@"Оттенок", @"Иконки", [VGIconsPage class], @"eyedropper", @0x4A7DFF, @"цвет"],
+        @[@"Яркость", @"Иконки", [VGIconsPage class], @"sun.max.fill", @0x4A7DFF, @"светлее темнее"],
+        @[@"Размер иконок", @"Иконки", [VGIconsPage class], @"arrow.up.left.and.arrow.down.right", @0x2DA57A, @"маленький средний большой огромный"],
+        @[@"Блик и светящаяся кромка", @"Блик", [VGGlintPage class], @"sparkles", @0xE0A030, @"жидкое стекло"],
+        @[@"Сила блика", @"Блик", [VGGlintPage class], @"circle.lefthalf.filled", @0xE0A030, @"яркость блеск"],
+        @[@"Размытие", @"Внешний вид", [VGAppearancePage class], @"drop.fill", @0x4A7DFF, @"блюр лёгкое сильное"],
+        @[@"Стеклянный док", @"Внешний вид", [VGAppearancePage class], @"square.grid.2x2.fill", @0x4A7DFF, @"док панель"],
+        @[@"Стеклянные папки", @"Внешний вид", [VGAppearancePage class], @"folder.fill", @0x4A7DFF, @"папка"],
+        @[@"Размытие при листании", @"Внешний вид", [VGAppearancePage class], @"square.stack.3d.down.right.fill", @0x7B61FF, @"страницы свайп листать"],
+        @[@"Стеклянные плитки", @"Центр управления", [VGControlCenterPage class], @"switch.2", @0x1E8E94, @"плитки модули"],
+        @[@"Стеклянная панель громкости", @"Панель громкости", [VGVolumePage class], @"speaker.wave.2.fill", @0xE5533D, @"звук hud"],
+        @[@"Стеклянные уведомления", @"Экран блокировки", [VGLockPage class], @"bell.fill", @0x2DA57A, @"уведомление"],
+        @[@"Цветные часы", @"Экран блокировки", [VGLockPage class], @"clock.fill", @0x7B61FF, @"время дата"],
+        @[@"Свой шрифт часов", @"Экран блокировки", [VGLockPage class], @"textformat", @0x4A7DFF, @"шрифт"],
+        @[@"Толщина шрифта", @"Экран блокировки", [VGLockPage class], @"bold", @0x4A7DFF, @"жирный тонкий часы"],
+        @[@"Фон главного экрана", @"Фон", [VGBackgroundPage class], @"photo.fill", @0x7B61FF, @"обои градиент цвет фото картинка"],
+        @[@"Выбрать фото", @"Фон", [VGBackgroundPage class], @"photo.on.rectangle", @0x2DA57A, @"обои картинка галерея"],
+        @[@"Скопировать настройки", @"Резервная копия", [VGBackupPage class], @"doc.on.doc.fill", @0x4A7DFF, @"экспорт бэкап"],
+        @[@"Сбросить всё", @"Резервная копия", [VGBackupPage class], @"arrow.counterclockwise", @0xE5533D, @"сброс по умолчанию"],
+        @[@"Показать приветствие", @"О твике", [VGAboutPage class], @"hand.wave.fill", @0xE5533D, @"что нового обновление версия"],
+    ];
+}
+
 - (void)buildContent:(UIStackView *)stack {
+    // Строка поиска
+    UITextField *tf = [[UITextField alloc] init];
+    tf.backgroundColor = VGHex(0x202125);
+    tf.layer.cornerRadius = 24;
+    tf.layer.cornerCurve = kCACornerCurveContinuous;
+    tf.clipsToBounds = YES;
+    tf.textColor = [UIColor whiteColor];
+    tf.tintColor = VGHex(0x0A84FF);
+    tf.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Поиск по настройкам"
+        attributes:@{ NSForegroundColorAttributeName: VGHex(0x9A9AA5) }];
+    UIImageSymbolConfiguration *cfg =
+        [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+    UIImageView *mag = [[UIImageView alloc] initWithImage:
+        [UIImage systemImageNamed:@"magnifyingglass" withConfiguration:cfg]];
+    mag.tintColor = VGHex(0x9A9AA5);
+    mag.contentMode = UIViewContentModeCenter;
+    mag.frame = CGRectMake(0, 0, 46, 24);
+    tf.leftView = mag;
+    tf.leftViewMode = UITextFieldViewModeAlways;
+    tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    tf.returnKeyType = UIReturnKeySearch;
+    tf.autocorrectionType = UITextAutocorrectionTypeNo;
+    tf.keyboardAppearance = UIKeyboardAppearanceDark;
+    tf.delegate = self;
+    [tf addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+    [tf.heightAnchor constraintEqualToConstant:48].active = YES;
+    [stack addArrangedSubview:tf];
+
+    // Обычное содержимое и результаты поиска
+    UIStackView *normal = [[UIStackView alloc] init];
+    normal.axis = UILayoutConstraintAxisVertical;
+    normal.spacing = 14;
+    UIStackView *results = [[UIStackView alloc] init];
+    results.axis = UILayoutConstraintAxisVertical;
+    results.spacing = 14;
+    results.hidden = YES;
+    self.normalStack = normal;
+    self.resultsStack = results;
+    [stack addArrangedSubview:normal];
+    [stack addArrangedSubview:results];
+
     UIView *head = [self rowWithSymbol:@"drop.fill" color:VGHex(0x4A7DFF) size:56
                                  title:@"VoidGlass"
                                    sub:@"Стиль Void Launcher для iOS 15"
                              accessory:nil];
-    [stack addArrangedSubview:[self cardWithRows:@[head]]];
+    [normal addArrangedSubview:[self cardWithRows:@[head]]];
 
-    [stack addArrangedSubview:[self sectionLabel:@"Персонализация"]];
+    [normal addArrangedSubview:[self sectionLabel:@"Персонализация"]];
     NSArray *rows = @[
         [self navRowSymbol:@"photo.fill" color:VGHex(0x7B61FF) title:@"Фон"
                        sub:@"Градиент, цвет, своё фото" page:[VGBackgroundPage class]],
         [self navRowSymbol:@"house.fill" color:VGHex(0x4A7DFF) title:@"Главный экран"
-                       sub:@"Подписи, режим редактирования" page:[VGHomePage class]],
+                       sub:@"Подписи, поиск, режим редактирования" page:[VGHomePage class]],
         [self navRowSymbol:@"paintpalette.fill" color:VGHex(0x7B61FF) title:@"Иконки"
                        sub:@"Стиль, цвет, размер" page:[VGIconsPage class]],
         [self navRowSymbol:@"sparkles" color:VGHex(0xE0A030) title:@"Блик"
@@ -646,9 +741,9 @@ static UIImage *VGFit(UIImage *img, CGSize size) {
         [self navRowSymbol:@"drop.fill" color:VGHex(0x4A7DFF) title:@"Внешний вид"
                        sub:@"Размытие, док, папки" page:[VGAppearancePage class]],
     ];
-    [stack addArrangedSubview:[self cardWithRows:rows]];
+    [normal addArrangedSubview:[self cardWithRows:rows]];
 
-    [stack addArrangedSubview:[self sectionLabel:@"Элементы управления"]];
+    [normal addArrangedSubview:[self sectionLabel:@"Элементы управления"]];
     NSArray *rows2 = @[
         [self navRowSymbol:@"switch.2" color:VGHex(0x1E8E94) title:@"Центр управления"
                        sub:nil page:[VGControlCenterPage class]],
@@ -657,16 +752,43 @@ static UIImage *VGFit(UIImage *img, CGSize size) {
         [self navRowSymbol:@"lock.fill" color:VGHex(0x2DA57A) title:@"Экран блокировки"
                        sub:@"Уведомления, часы" page:[VGLockPage class]],
     ];
-    [stack addArrangedSubview:[self cardWithRows:rows2]];
+    [normal addArrangedSubview:[self cardWithRows:rows2]];
 
-    [stack addArrangedSubview:[self sectionLabel:@"Управление"]];
+    [normal addArrangedSubview:[self sectionLabel:@"Управление"]];
     NSArray *rows3 = @[
         [self navRowSymbol:@"archivebox.fill" color:VGHex(0x4CAF50) title:@"Резервная копия"
                        sub:@"Копирование и сброс настроек" page:[VGBackupPage class]],
         [self navRowSymbol:@"info.circle.fill" color:VGHex(0x8E96A3) title:@"О твике"
-                       sub:nil page:[VGAboutPage class]],
+                       sub:@"Версия, приветствие" page:[VGAboutPage class]],
     ];
-    [stack addArrangedSubview:[self cardWithRows:rows3]];
+    [normal addArrangedSubview:[self cardWithRows:rows3]];
 }
+
+- (void)searchChanged:(UITextField *)tf {
+    NSString *q = [[tf.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
+    for (UIView *v in [self.resultsStack.arrangedSubviews copy]) {
+        [self.resultsStack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    if (!q.length) {
+        self.normalStack.hidden = NO;
+        self.resultsStack.hidden = YES;
+        return;
+    }
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSArray *e in [self searchIndex]) {
+        NSString *hay = [[NSString stringWithFormat:@"%@ %@ %@", e[0], e[1], e[5]] lowercaseString];
+        if ([hay containsString:q]) {
+            [rows addObject:[self navRowSymbol:e[3] color:VGHex([e[4] unsignedIntValue])
+                                         title:e[0] sub:e[1] page:e[2]]];
+        }
+    }
+    if (rows.count) [self.resultsStack addArrangedSubview:[self cardWithRows:rows]];
+    else [self.resultsStack addArrangedSubview:[self hintLabel:@"Ничего не найдено"]];
+    self.normalStack.hidden = YES;
+    self.resultsStack.hidden = NO;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
 @end
