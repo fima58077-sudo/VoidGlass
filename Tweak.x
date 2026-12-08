@@ -24,12 +24,13 @@
 #define PREFS_ID   @"com.yourname.voidglass"
 #define PREFS_NOTE "com.yourname.voidglass/prefschanged"
 #define WELCOME_NOTE "com.yourname.voidglass/welcome"
-#define VG_VERSION @"0.5.0"
+#define VG_VERSION @"0.9.0"
 
 static const NSInteger kDockTag   = 0x564F4944;
 static const NSInteger kGrayTag   = 0x56475401;
 static const NSInteger kTintTag   = 0x56475402;
 static const NSInteger kGlintTag  = 0x56475410;
+static const NSInteger kDockShadowTag = 0x564F4945;
 
 static NSInteger gIconStyle = 3;   // 0 красочный, 1 тёмный, 2 прозрачный, 3 тонированный
 static NSInteger gIconSize  = 1;   // 0 маленький .. 3 огромный
@@ -56,6 +57,10 @@ static NSData   *gBgPhoto  = nil;
 static BOOL      gSearchPill = YES;
 static BOOL      gSwipeBlur  = YES;
 static CGFloat   gSwipeStr   = 0.7;
+static NSInteger gGlintAnim  = 1;     // 0 выкл, 1 мерцание, 2 пульс, 3 дыхание
+static CGFloat   gGlassSat   = 1.6;
+static BOOL      gGlassTint  = NO;
+static BOOL      gGlassShadow = YES;
 
 static __weak UIView *gDockView = nil;
 static void vgUpdatePill(void);
@@ -70,7 +75,8 @@ static void loadPrefs(void) {
         @"lockGlass": @YES, @"lockClock": @YES, @"lockFont": @NO, @"lockWeight": @0.3,
         @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
         @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6,
-        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7
+        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7,
+        @"glintAnim": @1, @"glassSat": @1.6, @"glassTint": @NO, @"glassShadow": @YES
     }];
     gIconStyle   = [d integerForKey:@"iconStyle"];
     gIconSize    = [d integerForKey:@"iconSize"];
@@ -85,6 +91,10 @@ static void loadPrefs(void) {
     gSearchPill  = [d boolForKey:@"searchPill"];
     gSwipeBlur   = [d boolForKey:@"swipeBlur"];
     gSwipeStr    = [d floatForKey:@"swipeBlurStrength"];
+    gGlintAnim   = [d integerForKey:@"glintAnim"];
+    gGlassSat    = [d floatForKey:@"glassSat"];
+    gGlassTint   = [d boolForKey:@"glassTint"];
+    gGlassShadow = [d boolForKey:@"glassShadow"];
     gHideLabels  = [d boolForKey:@"hideLabels"];
     gGlassDock   = [d boolForKey:@"glassDock"];
     gEditPanel   = [d boolForKey:@"editPanel"];
@@ -107,6 +117,28 @@ static UIBlurEffectStyle vgBlurStyle(void) {
     }
 }
 
+// Стекло с повышенной насыщенностью (приём из приватного _UICustomBlurEffect).
+// Если класса нет, берётся обычное размытие. При «Понижении прозрачности» эффекта нет.
+static UIVisualEffect *vgGlassEffect(void) {
+    if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
+    Class c = NSClassFromString(@"_UICustomBlurEffect");
+    if (c && gGlassSat > 1.05) {
+        id e = [[c alloc] init];
+        static const double radii[4] = { 12, 20, 30, 44 };
+        @try {
+            [e setValue:@(radii[MAX(0, MIN(3, gBlurLevel))]) forKey:@"blurRadius"];
+            [e setValue:@(gGlassSat) forKey:@"saturationDeltaFactor"];
+            [e setValue:@1.0 forKey:@"scale"];
+            if (gGlassTint) {
+                [e setValue:[UIColor colorWithHue:gHue saturation:0.55 brightness:1 alpha:1] forKey:@"colorTint"];
+                [e setValue:@0.14 forKey:@"colorTintAlpha"];
+            }
+            if ([e isKindOfClass:[UIVisualEffect class]]) return (UIVisualEffect *)e;
+        } @catch (__unused NSException *ex) {}
+    }
+    return [UIBlurEffect effectWithStyle:vgBlurStyle()];
+}
+
 static id vgValue(id obj, NSString *key) {
     @try { return [obj valueForKey:key]; }
     @catch (__unused NSException *e) { return nil; }
@@ -117,18 +149,24 @@ static id vgValue(id obj, NSString *key) {
 @interface VGGlintView : UIView
 @property (nonatomic) CGFloat radius;
 @property (nonatomic) CGFloat strength;
+@property (nonatomic) BOOL animated;
 @end
 
 @implementation VGGlintView {
     CAGradientLayer *_sheen;
     CAGradientLayer *_border;
     CAShapeLayer *_mask;
+    CALayer *_bandHost;
+    CAGradientLayer *_band;
+    CALayer *_pulse;
+    NSInteger _appliedStyle;
+    CGFloat _appliedW;
 }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
         self.userInteractionEnabled = NO;
-        _radius = 20; _strength = 0.7;
+        _radius = 20; _strength = 0.7; _appliedStyle = -1;
 
         _sheen = [CAGradientLayer layer];
         _sheen.startPoint = CGPointMake(0.2, 0);
@@ -136,6 +174,22 @@ static id vgValue(id obj, NSString *key) {
         _sheen.locations = @[@0, @0.45, @1];
         _sheen.masksToBounds = YES;
         [self.layer addSublayer:_sheen];
+
+        // Бегущий блик (shimmer) и пульсация (pulse / breathe), идея из LiquidGlassKit
+        _bandHost = [CALayer layer];
+        _bandHost.masksToBounds = YES;
+        [self.layer addSublayer:_bandHost];
+        _band = [CAGradientLayer layer];
+        _band.startPoint = CGPointMake(0, 0.2);
+        _band.endPoint = CGPointMake(1, 0.8);
+        _band.locations = @[@0, @0.5, @1];
+        [_bandHost addSublayer:_band];
+
+        _pulse = [CALayer layer];
+        _pulse.backgroundColor = [UIColor whiteColor].CGColor;
+        _pulse.masksToBounds = YES;
+        _pulse.opacity = 0;
+        [self.layer addSublayer:_pulse];
 
         _border = [CAGradientLayer layer];
         _border.startPoint = CGPointMake(0, 0);
@@ -155,23 +209,69 @@ static id vgValue(id obj, NSString *key) {
     [super layoutSubviews];
     CGFloat s = self.strength;
     UIColor *w = [UIColor whiteColor];
-    _sheen.frame = self.bounds;
+    CGRect b = self.bounds;
+    _sheen.frame = b;
     _sheen.cornerRadius = self.radius;
     _sheen.colors = @[ (id)[w colorWithAlphaComponent:0.30 * s].CGColor,
                        (id)[w colorWithAlphaComponent:0.07 * s].CGColor,
                        (id)[w colorWithAlphaComponent:0.0].CGColor ];
-    _border.frame = self.bounds;
+    _border.frame = b;
     _border.colors = @[ (id)[w colorWithAlphaComponent:0.95 * s].CGColor,
                         (id)[w colorWithAlphaComponent:0.06].CGColor,
                         (id)[w colorWithAlphaComponent:0.50 * s].CGColor ];
-    CGRect r = CGRectInset(self.bounds, 0.6, 0.6);
-    _mask.frame = self.bounds;
-    _mask.path = [UIBezierPath bezierPathWithRoundedRect:r
-                                            cornerRadius:MAX(self.radius - 0.6, 0)].CGPath;
+    CGRect r = CGRectInset(b, 0.6, 0.6);
+    _mask.frame = b;
+    _mask.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:MAX(self.radius - 0.6, 0)].CGPath;
+
+    _bandHost.frame = b;
+    _bandHost.cornerRadius = self.radius;
+    _pulse.frame = b;
+    _pulse.cornerRadius = self.radius;
+    _band.frame = CGRectMake(-0.6 * b.size.width, 0, 0.6 * b.size.width, b.size.height);
+    _band.colors = @[ (id)[w colorWithAlphaComponent:0.0].CGColor,
+                      (id)[w colorWithAlphaComponent:0.35 * s].CGColor,
+                      (id)[w colorWithAlphaComponent:0.0].CGColor ];
+    [self updateAnim];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    _appliedStyle = -1;
+    [self updateAnim];
+}
+
+- (void)updateAnim {
+    BOOL on = self.animated && gGlintAnim > 0 && self.window && !UIAccessibilityIsReduceMotionEnabled();
+    NSInteger want = on ? gGlintAnim : 0;
+    CGFloat w = self.bounds.size.width;
+    if (want == _appliedStyle && fabs(w - _appliedW) < 0.5) return;
+    _appliedStyle = want;
+    _appliedW = w;
+    [_band removeAllAnimations];
+    [_pulse removeAllAnimations];
+    _band.hidden = (want != 1);
+
+    if (want == 1) {
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+        a.fromValue = @0;
+        a.toValue = @(w * 1.6);
+        a.duration = 2.5;
+        a.repeatCount = HUGE_VALF;
+        [_band addAnimation:a forKey:@"shimmer"];
+    } else if (want == 2 || want == 3) {
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        a.fromValue = @(want == 2 ? 0.0 : 0.05);
+        a.toValue = @((want == 2 ? 0.30 : 0.18) * self.strength);
+        a.duration = (want == 2 ? 0.75 : 1.5);
+        a.autoreverses = YES;
+        a.repeatCount = HUGE_VALF;
+        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_pulse addAnimation:a forKey:@"pulse"];
+    }
 }
 @end
 
-static void vgGlint(UIView *host, NSInteger tag, BOOL on, CGFloat radius, CGRect frame) {
+static void vgGlintA(UIView *host, NSInteger tag, BOOL on, CGFloat radius, CGRect frame, BOOL animated) {
     VGGlintView *g = (VGGlintView *)[host viewWithTag:tag];
     if (!on) { [g removeFromSuperview]; return; }
     if (!g) {
@@ -182,8 +282,13 @@ static void vgGlint(UIView *host, NSInteger tag, BOOL on, CGFloat radius, CGRect
     g.frame = frame;
     g.radius = radius;
     g.strength = gGlintStr;
+    g.animated = animated;
     [g setNeedsLayout];
     [host bringSubviewToFront:g];
+}
+
+static void vgGlint(UIView *host, NSInteger tag, BOOL on, CGFloat radius, CGRect frame) {
+    vgGlintA(host, tag, on, radius, frame, NO);
 }
 
 // ---------- Тонировка иконок ----------
@@ -256,11 +361,10 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
     if ([bg isKindOfClass:[UIView class]]) bg.hidden = gGlassDock;
 
     UIVisualEffectView *glass = (UIVisualEffectView *)[self viewWithTag:kDockTag];
-    if (!gGlassDock) { [glass removeFromSuperview]; return; }
+    if (!gGlassDock) { [glass removeFromSuperview]; [[self viewWithTag:kDockShadowTag] removeFromSuperview]; return; }
 
     if (!glass) {
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:vgBlurStyle()];
-        glass = [[UIVisualEffectView alloc] initWithEffect:blur];
+        glass = [[UIVisualEffectView alloc] initWithEffect:vgGlassEffect()];
         glass.tag = kDockTag;
         glass.userInteractionEnabled = NO;
         glass.clipsToBounds = YES;
@@ -268,13 +372,36 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
         glass.layer.cornerRadius = 32;
         [self insertSubview:glass atIndex:0];
     }
-    NSString *lvl = [NSString stringWithFormat:@"b%ld", (long)gBlurLevel];
-    if (![glass.accessibilityIdentifier isEqualToString:lvl]) {
-        glass.effect = [UIBlurEffect effectWithStyle:vgBlurStyle()];
-        glass.accessibilityIdentifier = lvl;
+    BOOL reduce = UIAccessibilityIsReduceTransparencyEnabled();
+    NSString *key = [NSString stringWithFormat:@"b%ld-%.2f-%d-%.2f-%d",
+                     (long)gBlurLevel, gGlassSat, (int)gGlassTint, gHue, (int)reduce];
+    if (![glass.accessibilityIdentifier isEqualToString:key]) {
+        glass.effect = vgGlassEffect();
+        glass.accessibilityIdentifier = key;
     }
+    glass.backgroundColor = reduce ? [UIColor colorWithWhite:0.1 alpha:0.92] : [UIColor clearColor];
     glass.frame = CGRectInset(self.bounds, 10, 6);
-    vgGlint(glass.contentView, kGlintTag, gGlint, 32, glass.contentView.bounds);
+
+    UIView *sh = [self viewWithTag:kDockShadowTag];
+    if (!gGlassShadow) {
+        [sh removeFromSuperview];
+    } else {
+        if (!sh) {
+            sh = [[UIView alloc] init];
+            sh.tag = kDockShadowTag;
+            sh.userInteractionEnabled = NO;
+            sh.backgroundColor = [UIColor colorWithWhite:0 alpha:0.01];
+            sh.layer.shadowColor = [UIColor blackColor].CGColor;
+            sh.layer.shadowOpacity = 0.22;
+            sh.layer.shadowRadius = 12;
+            sh.layer.shadowOffset = CGSizeMake(0, 4);
+            [self insertSubview:sh atIndex:0];
+        }
+        sh.frame = glass.frame;
+        sh.layer.cornerRadius = 32;
+        sh.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:sh.bounds cornerRadius:32].CGPath;
+    }
+    vgGlintA(glass.contentView, kGlintTag, gGlint, 32, glass.contentView.bounds, YES);
 }
 
 %end
@@ -488,7 +615,7 @@ static void vgSetDefault(NSString *key, id value) {
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    vgGlint(self.contentView, kGlintTag, YES, 30, self.contentView.bounds);
+    vgGlintA(self.contentView, kGlintTag, YES, 30, self.contentView.bounds, YES);
 }
 - (UIStackView *)installStack:(NSArray<UIView *> *)rows {
     UIStackView *st = [[UIStackView alloc] initWithArrangedSubviews:rows];
@@ -691,7 +818,7 @@ static UILabel *vgLabel(NSString *t, CGFloat size, UIFontWeight w, UIColor *c) {
         [b addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
         b.frame = CGRectMake(0, 0, 64, 64);
         [circle.contentView addSubview:b];
-        vgGlint(circle.contentView, kGlintTag, YES, 32, CGRectMake(0, 0, 64, 64));
+        vgGlintA(circle.contentView, kGlintTag, YES, 32, CGRectMake(0, 0, 64, 64), YES);
 
         UILabel *l = [[UILabel alloc] init];
         l.text = items[i][1];
@@ -1243,8 +1370,8 @@ static void vgOpenSiri(void) {
         [cb addTarget:self action:@selector(cubeTap) forControlEvents:UIControlEventTouchUpInside];
         [_cube.contentView addSubview:cb];
 
-        vgGlint(_search.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 124, 34));
-        vgGlint(_cube.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 34, 34));
+        vgGlintA(_search.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 124, 34), YES);
+        vgGlintA(_cube.contentView, kGlintTag, YES, 17, CGRectMake(0, 0, 34, 34), YES);
     }
     return self;
 }
@@ -1430,11 +1557,10 @@ static UIView *vgNewsRow(NSString *sym, uint32_t color, NSString *title, NSStrin
         [_news addSubview:head];
 
         NSArray *items = @[
-            @[@"magnifyingglass", @0x4A7DFF, @"Поиск вместо точек", @"Стеклянная пилюля над доком и кнопка Siri рядом"],
-            @[@"drop.fill", @0x7B61FF, @"Размытие при листании", @"Страницы плавно размываются, когда ты листаешь"],
-            @[@"keyboard", @0x2DA57A, @"Своя клавиатура", @"Русская и английская раскладки в поиске"],
-            @[@"text.magnifyingglass", @0xE0A030, @"Поиск по настройкам", @"Нужный пункт находится за секунду"],
-            @[@"hand.wave.fill", @0xE5533D, @"Приветствие", @"Этот экран появляется после каждого обновления"],
+            @[@"sparkles", @0xE0A030, @"Анимированный блик", @"Мерцание, пульс или дыхание на доке и панелях"],
+            @[@"drop.fill", @0x4A7DFF, @"Насыщенное стекло", @"Ярче и глубже, цвет проходит сквозь размытие"],
+            @[@"paintbrush.fill", @0x7B61FF, @"Цветное стекло и тень", @"Стекло в оттенок иконок и мягкая тень под доком"],
+            @[@"hand.raised.fill", @0x2DA57A, @"Учёт доступности", @"Уважает «Понижение прозрачности» и «Уменьшение движения»"],
         ];
         UIStackView *rows = [[UIStackView alloc] init];
         rows.axis = UILayoutConstraintAxisVertical;
