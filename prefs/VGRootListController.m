@@ -45,7 +45,8 @@ static NSDictionary *VGDefaults(void) {
         @"lockGlass": @YES, @"lockClock": @YES, @"lockFont": @NO, @"lockWeight": @0.3,
         @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
         @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6,
-        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7
+        @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7,
+        @"glintAnim": @1, @"glassSat": @1.6, @"glassTint": @NO, @"glassShadow": @YES
     };
 }
 
@@ -439,6 +440,21 @@ static NSDictionary *VGDefaults(void) {
     UIView *b = [self sliderRowSymbol:@"circle.lefthalf.filled" color:VGHex(0xE0A030)
                                 title:@"Сила блика" key:@"glintStrength" min:0.1 max:1];
     [stack addArrangedSubview:[self cardWithRows:@[a, b]]];
+
+    UIView *an = [self segmentRowSymbol:@"wand.and.stars" color:VGHex(0x7B61FF)
+                                  title:@"Анимация блика"
+                                  items:@[@"Выкл", @"Мерцание", @"Пульс", @"Дыхание"] key:@"glintAnim"];
+    [stack addArrangedSubview:[self cardWithRows:@[an]]];
+
+    UIView *sat = [self sliderRowSymbol:@"drop.fill" color:VGHex(0x4A7DFF)
+                                  title:@"Насыщенность стекла" key:@"glassSat" min:1.0 max:2.4];
+    UIView *tint = [self switchRowSymbol:@"paintbrush.fill" color:VGHex(0x7B61FF)
+                                   title:@"Цветное стекло"
+                                     sub:@"Окрашивает стекло в оттенок иконок" key:@"glassTint"];
+    UIView *sh = [self switchRowSymbol:@"shadow" color:VGHex(0x8E96A3)
+                                 title:@"Мягкая тень" sub:@"Под доком" key:@"glassShadow"];
+    [stack addArrangedSubview:[self cardWithRows:@[sat, tint, sh]]];
+    [stack addArrangedSubview:[self hintLabel:@"Идеи анимированного блика, тени и тонировки взяты из LiquidGlassKit (MIT, Muhittin Camdali). Настоящего преломления света на iOS 15 нет."]];
 }
 @end
 
@@ -624,7 +640,7 @@ static UIImage *VGFit(UIImage *img, CGSize size) {
 - (NSString *)pageTitle { return @"О твике"; }
 - (void)buildContent:(UIStackView *)stack {
     UIView *h = [self rowWithSymbol:@"drop.fill" color:VGHex(0x4A7DFF) size:56
-                              title:@"VoidGlass" sub:@"Версия 0.5.0" accessory:nil];
+                              title:@"VoidGlass" sub:@"Версия 0.9.0" accessory:nil];
     [stack addArrangedSubview:[self cardWithRows:@[h]]];
     UIView *w = [self actionRowSymbol:@"hand.wave.fill" color:VGHex(0xE5533D)
                                 title:@"Показать приветствие"
@@ -662,6 +678,10 @@ static UIImage *VGFit(UIImage *img, CGSize size) {
         @[@"Размер иконок", @"Иконки", [VGIconsPage class], @"arrow.up.left.and.arrow.down.right", @0x2DA57A, @"маленький средний большой огромный"],
         @[@"Блик и светящаяся кромка", @"Блик", [VGGlintPage class], @"sparkles", @0xE0A030, @"жидкое стекло"],
         @[@"Сила блика", @"Блик", [VGGlintPage class], @"circle.lefthalf.filled", @0xE0A030, @"яркость блеск"],
+        @[@"Анимация блика", @"Блик", [VGGlintPage class], @"wand.and.stars", @0x7B61FF, @"мерцание пульс дыхание shimmer"],
+        @[@"Насыщенность стекла", @"Блик", [VGGlintPage class], @"drop.fill", @0x4A7DFF, @"яркость цвет"],
+        @[@"Цветное стекло", @"Блик", [VGGlintPage class], @"paintbrush.fill", @0x7B61FF, @"оттенок тонировка"],
+        @[@"Мягкая тень", @"Блик", [VGGlintPage class], @"shadow", @0x8E96A3, @"тень док"],
         @[@"Размытие", @"Внешний вид", [VGAppearancePage class], @"drop.fill", @0x4A7DFF, @"блюр лёгкое сильное"],
         @[@"Стеклянный док", @"Внешний вид", [VGAppearancePage class], @"square.grid.2x2.fill", @0x4A7DFF, @"док панель"],
         @[@"Стеклянные папки", @"Внешний вид", [VGAppearancePage class], @"folder.fill", @0x4A7DFF, @"папка"],
