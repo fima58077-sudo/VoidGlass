@@ -21,9 +21,9 @@
 @interface SBFLockScreenDateView : UIView
 @end
 
-#define PREFS_ID   @"com.yourname.voidglass"
-#define PREFS_NOTE "com.yourname.voidglass/prefschanged"
-#define WELCOME_NOTE "com.yourname.voidglass/welcome"
+#define PREFS_ID   @"com.roma.voidglass"
+#define PREFS_NOTE "com.roma.voidglass/prefschanged"
+#define WELCOME_NOTE "com.roma.voidglass/welcome"
 #define VG_VERSION @"0.9.5"
 
 static const NSInteger kDockTag   = 0x564F4944;
