@@ -24,7 +24,7 @@
 #define PREFS_ID   @"com.yourname.voidglass"
 #define PREFS_NOTE "com.yourname.voidglass/prefschanged"
 #define WELCOME_NOTE "com.yourname.voidglass/welcome"
-#define VG_VERSION @"0.9.0"
+#define VG_VERSION @"0.9.5"
 
 static const NSInteger kDockTag   = 0x564F4944;
 static const NSInteger kGrayTag   = 0x56475401;
@@ -61,6 +61,15 @@ static NSInteger gGlintAnim  = 1;     // 0 выкл, 1 мерцание, 2 пу�
 static CGFloat   gGlassSat   = 1.6;
 static BOOL      gGlassTint  = NO;
 static BOOL      gGlassShadow = YES;
+static NSInteger gLaunchAnim = 1;     // 0 выкл, 1 размытие, 2 волны, 3 свечение
+static NSInteger gPageFx     = 0;     // 0 выкл, 1 масштаб, 2 карусель, 3 веер
+static BOOL      gPressAnim  = YES;
+static BOOL      gRipple     = YES;
+static BOOL      gBgAnimated = NO;
+static CGFloat   gCorner     = 0.2237;
+static CGFloat   gIconAlpha  = 1.0;
+static BOOL      gHideDock   = NO;
+static NSTimeInterval gTouchDown = 0;
 
 static __weak UIView *gDockView = nil;
 static void vgUpdatePill(void);
@@ -76,7 +85,9 @@ static void loadPrefs(void) {
         @"hue": @0.6, @"brightness": @0.65, @"glintStrength": @0.7,
         @"bgMode": @0, @"bgPreset": @0, @"bgHue": @0.6,
         @"searchPill": @YES, @"swipeBlur": @YES, @"swipeBlurStrength": @0.7,
-        @"glintAnim": @1, @"glassSat": @1.6, @"glassTint": @NO, @"glassShadow": @YES
+        @"glintAnim": @1, @"glassSat": @1.6, @"glassTint": @NO, @"glassShadow": @YES,
+        @"launchAnim": @1, @"pageFx": @0, @"pressAnim": @YES, @"ripple": @YES,
+        @"bgAnimated": @NO, @"iconCorner": @0.2237, @"iconAlpha": @1.0, @"hideDock": @NO
     }];
     gIconStyle   = [d integerForKey:@"iconStyle"];
     gIconSize    = [d integerForKey:@"iconSize"];
@@ -95,6 +106,14 @@ static void loadPrefs(void) {
     gGlassSat    = [d floatForKey:@"glassSat"];
     gGlassTint   = [d boolForKey:@"glassTint"];
     gGlassShadow = [d boolForKey:@"glassShadow"];
+    gLaunchAnim  = [d integerForKey:@"launchAnim"];
+    gPageFx      = [d integerForKey:@"pageFx"];
+    gPressAnim   = [d boolForKey:@"pressAnim"];
+    gRipple      = [d boolForKey:@"ripple"];
+    gBgAnimated  = [d boolForKey:@"bgAnimated"];
+    gCorner      = [d floatForKey:@"iconCorner"];
+    gIconAlpha   = [d floatForKey:@"iconAlpha"];
+    gHideDock    = [d boolForKey:@"hideDock"];
     gHideLabels  = [d boolForKey:@"hideLabels"];
     gGlassDock   = [d boolForKey:@"glassDock"];
     gEditPanel   = [d boolForKey:@"editPanel"];
@@ -115,6 +134,12 @@ static UIBlurEffectStyle vgBlurStyle(void) {
         case 3:  return UIBlurEffectStyleSystemThickMaterial;
         default: return UIBlurEffectStyleSystemUltraThinMaterial;
     }
+}
+
+// Базовый масштаб иконок по настройке «Размер иконок»
+static CGFloat vgBaseScale(void) {
+    static const CGFloat scales[4] = { 0.85, 1.0, 1.12, 1.22 };
+    return scales[MAX(0, MIN(3, gIconSize))];
 }
 
 // Стекло с повышенной насыщенностью (приём из приватного _UICustomBlurEffect).
@@ -307,7 +332,7 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
         [host addSubview:ov];
     }
     ov.frame = host.bounds;
-    ov.layer.cornerRadius = host.bounds.size.width * 0.2237;
+    ov.layer.cornerRadius = host.bounds.size.width * gCorner;
     ov.backgroundColor = color;
 }
 
@@ -321,11 +346,14 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
 
     UIView *iv = vgValue(self, @"iconImageView");
     if (![iv isKindOfClass:[UIView class]]) return;
-    CGFloat radius = iv.bounds.size.width * 0.2237;
+    CGFloat radius = iv.bounds.size.width * gCorner;
+    iv.layer.cornerCurve = kCACornerCurveContinuous;
+    iv.layer.cornerRadius = radius;
+    iv.layer.masksToBounds = fabs(gCorner - 0.2237) > 0.005;
+    iv.alpha = gIconAlpha;
 
     // Размер иконок (визуальное масштабирование)
-    static const CGFloat scales[4] = { 0.85, 1.0, 1.12, 1.22 };
-    CGFloat sc = scales[MAX(0, MIN(3, gIconSize))];
+    CGFloat sc = vgBaseScale();
     iv.transform = CGAffineTransformMakeScale(sc, sc);
 
     Class folderCls = NSClassFromString(@"SBFolderIconView");
@@ -341,7 +369,7 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
     if (gIconStyle == 3) mult = [UIColor colorWithHue:gHue saturation:0.7 brightness:gBright alpha:1.0];
     vgOverlay(iv, kGrayTag, gray, [UIColor colorWithWhite:0.5 alpha:1.0], @"colorBlendMode");
     vgOverlay(iv, kTintTag, mult != nil, mult ?: [UIColor clearColor], @"multiplyBlendMode");
-    iv.alpha = (gIconStyle == 2) ? 0.6 : 1.0;
+    iv.alpha = (gIconStyle == 2) ? MIN(0.6, gIconAlpha) : gIconAlpha;
     vgGlint(iv, kGlintTag, gGlint, radius, iv.bounds);
 }
 
@@ -354,6 +382,7 @@ static void vgOverlay(UIView *host, NSInteger tag, BOOL enabled,
 - (void)layoutSubviews {
     %orig;
     gDockView = self;
+    self.hidden = gHideDock;
     vgUpdatePill();
 
     // Системная подложка дока перекрывает наше стекло, поэтому прячем её
@@ -552,6 +581,26 @@ static NSUserDefaults *vgDefs(void) {
     } else {
         NSInteger i = MAX(0, MIN(4, gBgPreset));
         g.colors = @[ (id)vgHex(presets[i][0]).CGColor, (id)vgHex(presets[i][1]).CGColor ];
+    }
+    // Живой фон: градиент медленно «плывёт»
+    if (gBgAnimated && !UIAccessibilityIsReduceMotionEnabled()) {
+        if (![g animationForKey:@"vgflow"]) {
+            NSArray *a = @[ [NSValue valueWithCGPoint:CGPointMake(0.2, 0.0)], [NSValue valueWithCGPoint:CGPointMake(0.95, 0.25)],
+                            [NSValue valueWithCGPoint:CGPointMake(0.8, 1.0)], [NSValue valueWithCGPoint:CGPointMake(0.05, 0.75)],
+                            [NSValue valueWithCGPoint:CGPointMake(0.2, 0.0)] ];
+            NSArray *b = @[ [NSValue valueWithCGPoint:CGPointMake(0.8, 1.0)], [NSValue valueWithCGPoint:CGPointMake(0.05, 0.75)],
+                            [NSValue valueWithCGPoint:CGPointMake(0.2, 0.0)], [NSValue valueWithCGPoint:CGPointMake(0.95, 0.25)],
+                            [NSValue valueWithCGPoint:CGPointMake(0.8, 1.0)] ];
+            CAKeyframeAnimation *s = [CAKeyframeAnimation animationWithKeyPath:@"startPoint"];
+            s.values = a; s.duration = 16; s.repeatCount = HUGE_VALF;
+            CAKeyframeAnimation *e = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
+            e.values = b; e.duration = 16; e.repeatCount = HUGE_VALF;
+            [g addAnimation:s forKey:@"vgflow"];
+            [g addAnimation:e forKey:@"vgflow2"];
+        }
+    } else {
+        [g removeAnimationForKey:@"vgflow"];
+        [g removeAnimationForKey:@"vgflow2"];
     }
 }
 @end
@@ -974,9 +1023,48 @@ static void vgSwipeBlur(UIScrollView *sv) {
     bv.alpha = MIN(1.0, frac * 2.0) * gSwipeStr;
 }
 
+// Эффекты листания страниц: масштаб, карусель, веер
+static void vgPageFx(UIScrollView *sv) {
+    CGFloat w = sv.bounds.size.width;
+    if (w < 1) return;
+    CGFloat off = sv.contentOffset.x;
+    for (UIView *pg in sv.subviews) {
+        if (![NSStringFromClass([pg class]) containsString:@"IconListView"]) continue;
+        CGFloat rel = (pg.center.x - (off + w / 2)) / w;      // 0 = страница по центру
+        rel = MAX(-1.5, MIN(1.5, rel));
+        BOOL marked = [pg.accessibilityIdentifier isEqualToString:@"vgfx"];
+        if (gPageFx == 0 || fabs(rel) < 0.002) {
+            if (marked || !CATransform3DIsIdentity(pg.layer.transform)) {
+                pg.layer.transform = CATransform3DIdentity;
+                if (marked) { pg.alpha = 1; pg.accessibilityIdentifier = nil; }
+            }
+            continue;
+        }
+        CGFloat a = MIN(fabs(rel), 1.0);
+        CATransform3D t = CATransform3DIdentity;
+        t.m34 = -1.0 / 900.0;
+        if (gPageFx == 1) {
+            CGFloat s = 1 - 0.18 * a;
+            t = CATransform3DScale(t, s, s, 1);
+            pg.alpha = 1 - 0.45 * a;
+        } else if (gPageFx == 2) {
+            t = CATransform3DRotate(t, -rel * 0.7, 0, 1, 0);
+            CGFloat s = 1 - 0.12 * a;
+            t = CATransform3DScale(t, s, s, 1);
+            pg.alpha = 1 - 0.35 * a;
+        } else {
+            t = CATransform3DTranslate(t, 0, 60 * a, 0);
+            t = CATransform3DRotate(t, rel * 0.35, 0, 0, 1);
+            pg.alpha = 1 - 0.40 * a;
+        }
+        pg.layer.transform = t;
+        pg.accessibilityIdentifier = @"vgfx";
+    }
+}
+
 %hook SBIconScrollView
-- (void)setContentOffset:(CGPoint)o { %orig; vgSwipeBlur(self); }
-- (void)layoutSubviews { %orig; vgSwipeBlur(self); }
+- (void)setContentOffset:(CGPoint)o { %orig; vgSwipeBlur(self); vgPageFx(self); }
+- (void)layoutSubviews { %orig; vgSwipeBlur(self); vgPageFx(self); }
 %end
 
 // ---------- Своя клавиатура ----------
@@ -1557,10 +1645,11 @@ static UIView *vgNewsRow(NSString *sym, uint32_t color, NSString *title, NSStrin
         [_news addSubview:head];
 
         NSArray *items = @[
-            @[@"sparkles", @0xE0A030, @"Анимированный блик", @"Мерцание, пульс или дыхание на доке и панелях"],
-            @[@"drop.fill", @0x4A7DFF, @"Насыщенное стекло", @"Ярче и глубже, цвет проходит сквозь размытие"],
-            @[@"paintbrush.fill", @0x7B61FF, @"Цветное стекло и тень", @"Стекло в оттенок иконок и мягкая тень под доком"],
-            @[@"hand.raised.fill", @0x2DA57A, @"Учёт доступности", @"Уважает «Понижение прозрачности» и «Уменьшение движения»"],
+            @[@"wand.and.stars", @0x7B61FF, @"Анимации открытия", @"Размытие, волны или свечение вокруг иконки"],
+            @[@"square.stack.3d.down.right.fill", @0x4A7DFF, @"Эффекты листания", @"Масштаб, карусель и веер для страниц"],
+            @[@"hand.tap.fill", @0xE0A030, @"Пружинка и рябь", @"Иконки «нажимаются», а фон отзывается на касание"],
+            @[@"slider.horizontal.3", @0x2DA57A, @"Больше настроек экрана", @"Скругление, прозрачность, скрытый док, профили"],
+            @[@"hourglass", @0xE5533D, @"Экран «Скоро»", @"Планы на версию 1.0 прямо в настройках"],
         ];
         UIStackView *rows = [[UIStackView alloc] init];
         rows.axis = UILayoutConstraintAxisVertical;
@@ -1670,6 +1759,164 @@ static void welcomeNote(CFNotificationCenterRef c, void *o, CFStringRef n,
                         const void *obj, CFDictionaryRef u) {
     dispatch_async(dispatch_get_main_queue(), ^{ vgShowWelcome(YES); });
 }
+
+// ---------- Анимации: пружинка, открытие приложений, рябь ----------
+
+static void vgPress(UIView *iconView, BOOL down) {
+    if (!gPressAnim) return;
+    UIView *iv = vgValue(iconView, @"iconImageView");
+    if (![iv isKindOfClass:[UIView class]]) return;
+    CGFloat s = vgBaseScale() * (down ? 0.88 : 1.0);
+    [UIView animateWithDuration:(down ? 0.12 : 0.45) delay:0
+         usingSpringWithDamping:(down ? 1.0 : 0.45) initialSpringVelocity:0.8
+                        options:(UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState)
+                     animations:^{ iv.transform = CGAffineTransformMakeScale(s, s); } completion:nil];
+}
+
+static void vgLaunchFx(UIView *iconView) {
+    if (gLaunchAnim == 0) return;
+    UIView *iv = vgValue(iconView, @"iconImageView");
+    if (![iv isKindOfClass:[UIView class]]) iv = iconView;
+    id ic = vgSharedIconController();
+    UIView *host = [ic isKindOfClass:[UIViewController class]] ? [(UIViewController *)ic view] : nil;
+    if (!host || !iv.window) return;
+
+    CGRect r = [host convertRect:iv.bounds fromView:iv];
+    CGPoint c = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+    CGFloat r0 = MAX(r.size.width, 40) / 2.0;
+    CGFloat maxR = hypot(host.bounds.size.width, host.bounds.size.height);
+    UIColor *tint = [UIColor colorWithHue:gHue saturation:0.6 brightness:1 alpha:1];
+
+    if (gLaunchAnim == 1) {
+        UIVisualEffect *eff = vgGlassEffect() ?: [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
+        UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:eff];
+        v.frame = CGRectMake(0, 0, r0 * 2, r0 * 2);
+        v.center = c;
+        v.clipsToBounds = YES;
+        v.layer.cornerRadius = r0;
+        v.userInteractionEnabled = NO;
+        [host addSubview:v];
+        CGFloat k = (maxR * 2.0) / (r0 * 2.0);
+        [UIView animateWithDuration:0.6 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ v.transform = CGAffineTransformMakeScale(k, k); } completion:nil];
+        [UIView animateWithDuration:0.3 delay:0.32 options:0
+                         animations:^{ v.alpha = 0; }
+                         completion:^(BOOL f) { [v removeFromSuperview]; }];
+    } else if (gLaunchAnim == 2) {
+        for (int i = 0; i < 3; i++) {
+            CAShapeLayer *l = [CAShapeLayer layer];
+            l.fillColor = nil;
+            l.strokeColor = [UIColor colorWithWhite:1 alpha:0.75].CGColor;
+            l.lineWidth = 3 - i * 0.7;
+            UIBezierPath *p0 = [UIBezierPath bezierPathWithArcCenter:c radius:r0 startAngle:0 endAngle:2 * M_PI clockwise:YES];
+            UIBezierPath *p1 = [UIBezierPath bezierPathWithArcCenter:c radius:maxR * 0.7 startAngle:0 endAngle:2 * M_PI clockwise:YES];
+            l.path = p0.CGPath;
+            l.opacity = 0;
+            [host.layer addSublayer:l];
+
+            CABasicAnimation *pa = [CABasicAnimation animationWithKeyPath:@"path"];
+            pa.fromValue = (id)p0.CGPath; pa.toValue = (id)p1.CGPath;
+            CABasicAnimation *oa = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            oa.fromValue = @0.9; oa.toValue = @0.0;
+            CAAnimationGroup *g = [CAAnimationGroup animation];
+            g.animations = @[pa, oa];
+            g.duration = 0.75 + i * 0.1;
+            g.beginTime = CACurrentMediaTime() + i * 0.09;
+            g.fillMode = kCAFillModeBackwards;
+            g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [CATransaction begin];
+            [CATransaction setCompletionBlock:^{ [l removeFromSuperlayer]; }];
+            [l addAnimation:g forKey:@"vgring"];
+            [CATransaction commit];
+        }
+    } else {
+        CAGradientLayer *gl = [CAGradientLayer layer];
+        gl.type = kCAGradientLayerRadial;
+        gl.startPoint = CGPointMake(0.5, 0.5);
+        gl.endPoint = CGPointMake(1.0, 1.0);
+        gl.colors = @[ (id)[tint colorWithAlphaComponent:0.95].CGColor,
+                       (id)[tint colorWithAlphaComponent:0.35].CGColor,
+                       (id)[tint colorWithAlphaComponent:0.0].CGColor ];
+        gl.locations = @[@0, @0.5, @1];
+        gl.bounds = CGRectMake(0, 0, r0 * 2, r0 * 2);
+        gl.position = c;
+        gl.opacity = 0;
+        [host.layer addSublayer:gl];
+        CGFloat k = (maxR * 1.2) / r0;
+        CABasicAnimation *sa = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        sa.fromValue = @1.0; sa.toValue = @(k);
+        CABasicAnimation *oa = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        oa.fromValue = @0.9; oa.toValue = @0.0;
+        CAAnimationGroup *g = [CAAnimationGroup animation];
+        g.animations = @[sa, oa];
+        g.duration = 0.7;
+        g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [CATransaction begin];
+        [CATransaction setCompletionBlock:^{ [gl removeFromSuperlayer]; }];
+        [gl addAnimation:g forKey:@"vgglow"];
+        [CATransaction commit];
+    }
+}
+
+static void vgRipple(UIView *v, CGPoint p) {
+    for (int i = 0; i < 2; i++) {
+        CAShapeLayer *l = [CAShapeLayer layer];
+        l.fillColor = nil;
+        l.strokeColor = [UIColor colorWithWhite:1 alpha:0.7].CGColor;
+        l.lineWidth = 2;
+        UIBezierPath *p0 = [UIBezierPath bezierPathWithArcCenter:p radius:6 startAngle:0 endAngle:2 * M_PI clockwise:YES];
+        UIBezierPath *p1 = [UIBezierPath bezierPathWithArcCenter:p radius:70 + i * 36 startAngle:0 endAngle:2 * M_PI clockwise:YES];
+        l.path = p0.CGPath;
+        l.opacity = 0;
+        [v.layer addSublayer:l];
+        CABasicAnimation *pa = [CABasicAnimation animationWithKeyPath:@"path"];
+        pa.fromValue = (id)p0.CGPath; pa.toValue = (id)p1.CGPath;
+        CABasicAnimation *oa = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        oa.fromValue = @0.8; oa.toValue = @0.0;
+        CAAnimationGroup *g = [CAAnimationGroup animation];
+        g.animations = @[pa, oa];
+        g.duration = 0.7 + i * 0.15;
+        g.beginTime = CACurrentMediaTime() + i * 0.1;
+        g.fillMode = kCAFillModeBackwards;
+        g.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [CATransaction begin];
+        [CATransaction setCompletionBlock:^{ [l removeFromSuperlayer]; }];
+        [l addAnimation:g forKey:@"vgrip"];
+        [CATransaction commit];
+    }
+}
+
+%hook SBIconView
+- (void)touchesBegan:(NSSet *)t withEvent:(UIEvent *)e {
+    %orig;
+    gTouchDown = CACurrentMediaTime();
+    if (!gPanelShown) vgPress(self, YES);
+}
+- (void)touchesEnded:(NSSet *)t withEvent:(UIEvent *)e {
+    %orig;
+    vgPress(self, NO);
+    UITouch *tt = [t anyObject];
+    if (gPanelShown || !tt) return;
+    if (!CGRectContainsPoint(self.bounds, [tt locationInView:self])) return;
+    if (CACurrentMediaTime() - gTouchDown > 0.45) return;
+    Class folderCls = NSClassFromString(@"SBFolderIconView");
+    if (folderCls && [self isKindOfClass:folderCls]) return;
+    vgLaunchFx(self);
+}
+- (void)touchesCancelled:(NSSet *)t withEvent:(UIEvent *)e {
+    %orig;
+    vgPress(self, NO);
+}
+%end
+
+%hook SBIconListView
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)e {
+    %orig;
+    if (!gRipple || gPanelShown) return;
+    UITouch *t = [touches anyObject];
+    if (t.view == self) vgRipple(self, [t locationInView:self]);
+}
+%end
 
 %hook SBHIconManager
 - (void)setEditing:(BOOL)e { %orig; vgRequestEditing(e); }
