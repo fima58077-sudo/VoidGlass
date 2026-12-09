@@ -1,6 +1,7 @@
 {
 	entry = {
 		bundle = VoidGlassPrefs;
+		icon = icon.png;
 		cell = PSLinkCell;
 		detail = VGRootListController;
 		isController = 1;
