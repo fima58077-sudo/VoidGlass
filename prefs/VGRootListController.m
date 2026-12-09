@@ -330,4 +330,4 @@ static NSDictionary *VGDefaults(void) {
     col.axis = UILayoutConstraintAxisVertical;
     col.spacing = 12;
     return col;
-}
+} 
